@@ -84,9 +84,10 @@ namespace {
         uniform vec3 tint;
         uniform float edgeAlpha;
         uniform float threshold;
+        uniform vec3 view;
         out vec4 fragColor;
         void main() {
-            float value = texture(field, uv).r;
+            float value = texture(field, view.xy + uv * view.z).r;
             float pixels = (value - threshold) / max(fwidth(value), 1e-5);
             fragColor = vec4(tint, clamp(1.5 - abs(pixels), 0.0, 1.0) * edgeAlpha);
         }
@@ -145,6 +146,7 @@ CollisionField::CollisionField()
     glUniform3f(glGetUniformLocation(outlineProgram, "tint"), tint.r / 255.0f, tint.g / 255.0f, tint.b / 255.0f);
     glUniform1f(glGetUniformLocation(outlineProgram, "edgeAlpha"), Config::COLLISION_OVERLAY_EDGE_ALPHA / 255.0f);
     thresholdLocation = glGetUniformLocation(outlineProgram, "threshold");
+    viewLocation = glGetUniformLocation(outlineProgram, "view");
     glUseProgram(0);
 
     glGenFramebuffers(1, &fbo);
@@ -344,13 +346,14 @@ void CollisionField::update(GLuint canvas, int newWindowWidth, int newWindowHeig
     glEnable(GL_BLEND);
 }
 
-void CollisionField::renderOutline() {
+void CollisionField::renderOutline(float originU, float originV, float scale) {
     if (!visible || fieldWidth == 0) return;
 
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glUseProgram(outlineProgram);
     glUniform1f(thresholdLocation, threshold);
+    glUniform3f(viewLocation, originU, originV, scale);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, textures[0]);
     glBindVertexArray(vao);

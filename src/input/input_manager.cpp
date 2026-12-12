@@ -1,4 +1,5 @@
 #include "input/input_manager.h"
+#include "core/camera.h"
 #include "core/config.h"
 #include "core/window.h"
 #include "scene/ball.h"
@@ -6,10 +7,18 @@
 #include "scene/screen_manager.h"
 #include "ui/ui_manager.h"
 #include <algorithm>
+#include <cmath>
 
-InputManager::InputManager(Window& window, ScreenManager& screenManager, UiManager& ui, std::vector<Ball>& balls)
-    : window(window), screens(screenManager), ui(ui), balls(balls),
+InputManager::InputManager(Window& window, ScreenManager& screenManager, UiManager& ui, std::vector<Ball>& balls, Camera& camera)
+    : window(window), screens(screenManager), ui(ui), balls(balls), camera(camera),
       quit(false), stretching(false), rotateInput(0), heldBall(-1) {}
+
+SDL_FPoint InputManager::worldMouse() const {
+    int x = 0;
+    int y = 0;
+    SDL_GetMouseState(&x, &y);
+    return camera.toWorld({ static_cast<float>(x), static_cast<float>(y) });
+}
 
 void InputManager::handleEvent(const SDL_Event& event) {
     switch (event.type) {
@@ -27,12 +36,20 @@ void InputManager::handleEvent(const SDL_Event& event) {
                 balls[heldBall].release();
                 heldBall = -1;
             }
-            screens.endSelection({ static_cast<float>(event.button.x), static_cast<float>(event.button.y) },
+            screens.endSelection(camera.toWorld({ static_cast<float>(event.button.x), static_cast<float>(event.button.y) }),
                 (SDL_GetModState() & KMOD_CTRL) != 0);
         }
         break;
     case SDL_MOUSEWHEEL:
-        if (!stretching && !ui.wantsMouse()) {
+        if (stretching || ui.wantsMouse()) break;
+        if (SDL_GetModState() & KMOD_CTRL) {
+            int x = 0;
+            int y = 0;
+            SDL_GetMouseState(&x, &y);
+            camera.zoomAt({ static_cast<float>(x), static_cast<float>(y) },
+                std::pow(Config::CAMERA_ZOOM_STEP, static_cast<float>(event.wheel.y)), Config::CAMERA_MAX_ZOOM);
+            camera.clamp(static_cast<float>(window.getWidth()), static_cast<float>(window.getHeight()));
+        } else {
             screens.handleScaling(event.wheel.y);
         }
         break;
@@ -60,20 +77,15 @@ void InputManager::handleKeyDown(const SDL_KeyboardEvent& event) {
         }
     }
     else if (sym == SDLK_SPACE && !screens.getSelectedScreens().empty()) {
-        int x = 0;
-        int y = 0;
-        SDL_GetMouseState(&x, &y);
         stretching = true;
-        screens.beginStretch({ static_cast<float>(x), static_cast<float>(y) });
+        screens.beginStretch(worldMouse());
     }
     else if (sym == SDLK_e && !screens.getSelectedScreens().empty()) {
         ui.toggleScreenMenu();
     }
     else if (sym == SDLK_b) {
-        int x = 0;
-        int y = 0;
-        SDL_GetMouseState(&x, &y);
-        balls.emplace_back(static_cast<float>(x), static_cast<float>(y));
+        const SDL_FPoint spawn = worldMouse();
+        balls.emplace_back(spawn.x, spawn.y);
     }
     else if (sym == SDLK_RSHIFT || sym == SDLK_F11 ||
         (sym == SDLK_RETURN && (event.keysym.mod & KMOD_ALT))) {
@@ -82,7 +94,7 @@ void InputManager::handleKeyDown(const SDL_KeyboardEvent& event) {
 }
 
 void InputManager::handleMouseDown(const SDL_MouseButtonEvent& event) {
-    const SDL_FPoint pos = { static_cast<float>(event.x), static_cast<float>(event.y) };
+    const SDL_FPoint pos = camera.toWorld({ static_cast<float>(event.x), static_cast<float>(event.y) });
     const bool additive = (SDL_GetModState() & KMOD_CTRL) != 0;
 
     switch (event.button) {
@@ -108,10 +120,8 @@ void InputManager::handleMouseDown(const SDL_MouseButtonEvent& event) {
 }
 
 void InputManager::update(float deltaTime) {
-    int x = 0;
-    int y = 0;
-    SDL_GetMouseState(&x, &y);
-    const SDL_FPoint mousePos = { static_cast<float>(x), static_cast<float>(y) };
+    camera.clamp(static_cast<float>(window.getWidth()), static_cast<float>(window.getHeight()));
+    const SDL_FPoint mousePos = worldMouse();
 
     if (heldBall >= 0) {
         balls[heldBall].dragTo(mousePos.x, mousePos.y);

@@ -43,9 +43,11 @@ void FractalManager::computeRenderSize(int w, int h, int& outW, int& outH) {
     const float scale = (Config::RENDER_SCALE > 0.0f) ? Config::RENDER_SCALE : 1.0f;
     outW = std::max(1, static_cast<int>(w * scale));
     outH = std::max(1, static_cast<int>(h * scale));
+    GLint largest = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &largest);
     const float limit = std::min(
-        static_cast<float>(Config::MAX_RENDER_WIDTH) / static_cast<float>(outW),
-        static_cast<float>(Config::MAX_RENDER_HEIGHT) / static_cast<float>(outH));
+        static_cast<float>(std::min(Config::MAX_RENDER_WIDTH, static_cast<int>(largest))) / static_cast<float>(outW),
+        static_cast<float>(std::min(Config::MAX_RENDER_HEIGHT, static_cast<int>(largest))) / static_cast<float>(outH));
     if (limit < 1.0f) {
         outW = std::max(1, static_cast<int>(outW * limit));
         outH = std::max(1, static_cast<int>(outH * limit));
@@ -53,7 +55,7 @@ void FractalManager::computeRenderSize(int w, int h, int& outW, int& outH) {
 }
 
 FractalManager::FractalManager(int width, int height, const glm::mat4& projection)
-    : width(width), height(height) {
+    : width(width), height(height), viewTexture(0), viewWidth(0), viewHeight(0) {
     computeRenderSize(width, height, renderWidth, renderHeight);
     currentTexture = createTexture(renderWidth, renderHeight);
     previousTexture = createTexture(renderWidth, renderHeight);
@@ -113,6 +115,7 @@ FractalManager::~FractalManager() {
     glDeleteFramebuffers(1, &snapshotFbo);
     glDeleteTextures(1, &currentTexture);
     glDeleteTextures(1, &previousTexture);
+    glDeleteTextures(1, &viewTexture);
     glDeleteFramebuffers(1, &fbo);
     glDeleteBuffers(1, &vbo);
     glDeleteVertexArrays(1, &vao);
@@ -430,21 +433,7 @@ void FractalManager::clearSnapshots() {
     delayed.clear();
 }
 
-GLuint FractalManager::processFrame(const std::vector<Screen>& screens, int frameCounter, double time) {
-    updateSnapshots(screens, time);
-
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, currentTexture, 0);
-    
-    glViewport(0, 0, renderWidth, renderHeight);
-    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
-    glClear(GL_COLOR_BUFFER_BIT);
-    
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-    
-    glm::mat4 offscreenProjection = glm::ortho(0.0f, (float)width, (float)height, 0.0f, -1.0f, 1.0f);
-    
+void FractalManager::drawScreens(const std::vector<Screen>& screens, const glm::mat4& sceneProjection) {
     for (const auto& screen : screens) {
         glUseProgram(screenShaderProgram);
         
@@ -465,7 +454,7 @@ GLuint FractalManager::processFrame(const std::vector<Screen>& screens, int fram
             glUniform2f(glGetUniformLocation(screenShaderProgram, "planeScale"), 1.0f, 1.0f);
             uploadStack(screen);
 
-            if (projLoc != -1) glUniformMatrix4fv(projLoc, 1, GL_FALSE, &offscreenProjection[0][0]);
+            if (projLoc != -1) glUniformMatrix4fv(projLoc, 1, GL_FALSE, &sceneProjection[0][0]);
             if (modelLoc != -1) glUniformMatrix4fv(modelLoc, 1, GL_FALSE, &model[0][0]);
             if (colorLoc != -1) glUniform4f(colorLoc, 1.0f, 1.0f, 1.0f, 1.0f);
 
@@ -493,7 +482,7 @@ GLuint FractalManager::processFrame(const std::vector<Screen>& screens, int fram
         glUniform2f(glGetUniformLocation(screenShaderProgram, "planeScale"), 1.0f, 1.0f);
         uploadStack(screen);
 
-        if (projLoc != -1) glUniformMatrix4fv(projLoc, 1, GL_FALSE, &offscreenProjection[0][0]);
+        if (projLoc != -1) glUniformMatrix4fv(projLoc, 1, GL_FALSE, &sceneProjection[0][0]);
         if (modelLoc != -1) glUniformMatrix4fv(modelLoc, 1, GL_FALSE, &model[0][0]);
         if (colorLoc != -1) glUniform4f(colorLoc, r * alpha, g * alpha, b * alpha, alpha);
         
@@ -502,6 +491,24 @@ GLuint FractalManager::processFrame(const std::vector<Screen>& screens, int fram
         glBindVertexArray(0);
         glUseProgram(0);
     }
+}
+
+GLuint FractalManager::processFrame(const std::vector<Screen>& screens, int frameCounter, double time) {
+    updateSnapshots(screens, time);
+
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, currentTexture, 0);
+    
+    glViewport(0, 0, renderWidth, renderHeight);
+    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    
+    glm::mat4 offscreenProjection = glm::ortho(0.0f, (float)width, (float)height, 0.0f, -1.0f, 1.0f);
+    
+    drawScreens(screens, offscreenProjection);
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     
@@ -580,7 +587,33 @@ void FractalManager::resize(int newWidth, int newHeight, const glm::mat4& newPro
     renderHeight = newRenderHeight;
 }
 
-void FractalManager::renderCurrentFrame() {
+void FractalManager::renderCurrentFrame(const std::vector<Screen>& screens, float viewX, float viewY, float zoom, bool sharp) {
+    GLuint source = previousTexture;
+    glm::mat4 model = glm::translate(glm::mat4(1.0f), glm::vec3(-viewX * zoom, -viewY * zoom, 0.0f));
+    model = glm::scale(model, glm::vec3(width * zoom, height * zoom, 1.0f));
+
+    if (sharp && zoom > 1.0f) {
+        if (viewTexture == 0 || viewWidth != width || viewHeight != height) {
+            glDeleteTextures(1, &viewTexture);
+            viewTexture = createTexture(width, height);
+            viewWidth = width;
+            viewHeight = height;
+        }
+
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, viewTexture, 0);
+        glViewport(0, 0, width, height);
+        glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+
+        drawScreens(screens, glm::ortho(viewX, viewX + width / zoom, height - viewY, height - viewY - height / zoom, -1.0f, 1.0f));
+
+        source = viewTexture;
+        model = glm::scale(glm::mat4(1.0f), glm::vec3(width, height, 1.0f));
+    }
+
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, width, height);
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
@@ -591,7 +624,6 @@ void FractalManager::renderCurrentFrame() {
 
     glUseProgram(compositeShaderProgram);
     
-    glm::mat4 model = glm::scale(glm::mat4(1.0f), glm::vec3(width, height, 1.0f));
     GLint projLoc = glGetUniformLocation(compositeShaderProgram, "projection");
     GLint modelLoc = glGetUniformLocation(compositeShaderProgram, "model");
     GLint texLoc = glGetUniformLocation(compositeShaderProgram, "tex");
@@ -602,7 +634,7 @@ void FractalManager::renderCurrentFrame() {
     if (colorLoc != -1) glUniform4f(colorLoc, 1.0f, 1.0f, 1.0f, 1.0f);
     
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, previousTexture);
+    glBindTexture(GL_TEXTURE_2D, source);
     if (texLoc != -1) glUniform1i(texLoc, 0);
     
     glBindVertexArray(vao);

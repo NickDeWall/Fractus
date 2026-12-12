@@ -3,6 +3,7 @@
 #include "scene/screen_manager.h"
 #include "core/config.h"
 #include "render/display_modes.h"
+#include "core/camera.h"
 #include "render/collision_field.h"
 #include "scene/ball.h"
 #include <cmath>
@@ -91,7 +92,7 @@ bool UiManager::isScreenMenuOpen() const {
     return screenMenuOpen;
 }
 
-void UiManager::render(ScreenManager& screenManager, CollisionField& collision, const std::vector<Ball>& balls) {
+void UiManager::render(ScreenManager& screenManager, CollisionField& collision, const std::vector<Ball>& balls, Camera& camera, SDL_Point canvasSize) {
     const std::vector<Screen*> selected = screenManager.getSelectedScreens();
     if (selected.empty()) {
         screenMenuOpen = false;
@@ -104,17 +105,18 @@ void UiManager::render(ScreenManager& screenManager, CollisionField& collision, 
     // ponytail: test balls are drawn through ImGui's background list; give them their own renderer once they become real game objects
     const SDL_Color ballColor = Config::BALL_COLOR;
     for (const Ball& ball : balls) {
-        ImGui::GetBackgroundDrawList()->AddCircleFilled(ImVec2(ball.getX(), ball.getY()), Config::BALL_RADIUS,
+        const SDL_FPoint center = camera.toWindow({ ball.getX(), ball.getY() });
+        ImGui::GetBackgroundDrawList()->AddCircleFilled(ImVec2(center.x, center.y), Config::BALL_RADIUS * camera.zoom,
             IM_COL32(ballColor.r, ballColor.g, ballColor.b, ballColor.a));
     }
 
     if (screenMenuOpen) {
-        drawScreenMenu(screenManager, selected, collision);
+        drawScreenMenu(screenManager, selected, collision, camera, canvasSize);
     }
 
     if (screenManager.isBoxSelecting()) {
-        const SDL_FPoint start = screenManager.getBoxStart();
-        const SDL_FPoint end = screenManager.getBoxEnd();
+        const SDL_FPoint start = camera.toWindow(screenManager.getBoxStart());
+        const SDL_FPoint end = camera.toWindow(screenManager.getBoxEnd());
         const ImVec2 corner(std::min(start.x, end.x), std::min(start.y, end.y));
         const ImVec2 opposite(std::max(start.x, end.x), std::max(start.y, end.y));
 
@@ -128,7 +130,7 @@ void UiManager::render(ScreenManager& screenManager, CollisionField& collision, 
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 }
 
-void UiManager::drawScreenMenu(ScreenManager& screenManager, const std::vector<Screen*>& selected, CollisionField& collision) {
+void UiManager::drawScreenMenu(ScreenManager& screenManager, const std::vector<Screen*>& selected, CollisionField& collision, Camera& camera, SDL_Point canvasSize) {
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     const float padding = 10.0f;
 
@@ -180,6 +182,8 @@ void UiManager::drawScreenMenu(ScreenManager& screenManager, const std::vector<S
 
         ImGui::Spacing();
         ImGui::SeparatorText("Global");
+        ImGui::Text("Canvas %d x %d, zoom %.2fx", canvasSize.x, canvasSize.y, camera.zoom);
+        ImGui::Checkbox("Sharp zoom", &camera.sharp);
         ImGui::Checkbox("Show hitboxes", &collision.visible);
 
         const ImGuiSliderFlags hitboxFlags = ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoRoundToFormat;

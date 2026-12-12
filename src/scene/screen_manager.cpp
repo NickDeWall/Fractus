@@ -342,19 +342,42 @@ void ScreenManager::update(float dt, int rotateInput) {
     }
 }
 
-float ScreenManager::surfaceSpeed(float x, float y, float normalX, float normalY) const {
-    float fastest = 0.0f;
-    bool found = false;
+SDL_FPoint ScreenManager::surfaceVelocity(float x, float y) const {
+    SDL_FPoint fastest = { 0.0f, 0.0f };
 
     for (const Screen& screen : screens) {
         if (!pointInScreen(x, y, screen)) continue;
 
         const SDL_FPoint velocity = screen.velocityAt(x, y);
-        const float speed = velocity.x * normalX + velocity.y * normalY;
-        if (!found || speed > fastest) fastest = speed;
-        found = true;
+        if (std::hypot(velocity.x, velocity.y) > std::hypot(fastest.x, fastest.y)) fastest = velocity;
     }
     return fastest;
+}
+
+ScreenManager::Sweep ScreenManager::findSweep(float x, float y, float dt) const {
+    Sweep sweep = { { 0.0f, 0.0f }, -1 };
+    float fastest = Config::BALL_FLING_SPEED;
+
+    for (size_t i = 0; i < screens.size(); ++i) {
+        const SDL_FPoint velocity = screens[i].velocityAt(x, y);
+        const float speed = std::hypot(velocity.x, velocity.y);
+        if (speed <= fastest) continue;
+
+        const float reach = Config::BALL_RADIUS * 2.0f + speed * dt * 2.0f;
+        bool near = false;
+        for (float back = 0.0f; back <= reach && !near; back += Config::BALL_RADIUS) {
+            near = pointInScreen(x - velocity.x / speed * back, y - velocity.y / speed * back, screens[i]);
+        }
+        if (!near) continue;
+
+        fastest = speed;
+        sweep = { velocity, static_cast<int>(i) };
+    }
+    return sweep;
+}
+
+bool ScreenManager::covers(int screen, float x, float y) const {
+    return pointInScreen(x, y, screens[screen]);
 }
 
 void ScreenManager::resize(int newWidth, int newHeight) {

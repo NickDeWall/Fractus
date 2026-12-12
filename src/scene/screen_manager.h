@@ -39,7 +39,14 @@ public:
     bool isSelected(const Screen& screen) const;
     std::vector<Screen*> getSelectedScreens();
     const std::vector<Screen>& getScreens() const { return screens; }
-    float surfaceSpeed(float x, float y, float normalX, float normalY) const;
+    struct Sweep {
+        SDL_FPoint velocity;
+        int screen;
+    };
+
+    SDL_FPoint surfaceVelocity(float x, float y) const;
+    Sweep findSweep(float x, float y, float dt) const;
+    bool covers(int screen, float x, float y) const;
 
 private:
     std::vector<Screen> screens;

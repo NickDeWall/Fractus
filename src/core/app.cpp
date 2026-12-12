@@ -1,4 +1,5 @@
 #include "core/app.h"
+#include <glm/gtc/matrix_transform.hpp>
 #include "core/config.h"
 #include <algorithm>
 
@@ -11,7 +12,7 @@ App::App()
     screenManager = std::make_unique<ScreenManager>(window.getWidth(), window.getHeight());
     overlay = std::make_unique<OverlayRenderer>();
     ui = std::make_unique<UiManager>(window.handle(), window.context());
-    input = std::make_unique<InputManager>(window, *screenManager, *ui, balls);
+    input = std::make_unique<InputManager>(window, *screenManager, *ui, balls, camera);
 
     if (Config::WRITE_LOG_FILE) {
         window.logInfo();
@@ -98,12 +99,20 @@ void App::updateDeltaTime() {
 
 void App::update() {
     input->update(deltaTime);
-    const Ball::Field field = [this](float x, float y) { return collisionField->depth(x, y); };
-    const Ball::Motion motion = [this](float x, float y, float normalX, float normalY) {
-        return screenManager->surfaceSpeed(x, y, normalX, normalY);
-    };
     for (Ball& ball : balls) {
-        ball.update(deltaTime, field, motion, static_cast<float>(window.getWidth()), static_cast<float>(window.getHeight()));
+        const ScreenManager::Sweep sweep = screenManager->findSweep(ball.getX(), ball.getY(), deltaTime);
+        const Ball::Field field = [this, &sweep](float x, float y, float elapsed) {
+            if (sweep.screen >= 0) {
+                const float movedX = x - sweep.velocity.x * elapsed;
+                const float movedY = y - sweep.velocity.y * elapsed;
+                if (screenManager->covers(sweep.screen, movedX, movedY)) return collisionField->depth(movedX, movedY);
+            }
+            return collisionField->depth(x, y);
+        };
+        const Ball::Motion motion = [this, &sweep](float x, float y, float elapsed) {
+            return screenManager->surfaceVelocity(x - sweep.velocity.x * elapsed, y - sweep.velocity.y * elapsed);
+        };
+        ball.update(deltaTime, field, motion, sweep.velocity, static_cast<float>(window.getWidth()), static_cast<float>(window.getHeight()));
     }
     screenManager->update(deltaTime, input->getRotateInput());
     elapsedTime += deltaTime;
@@ -116,12 +125,14 @@ void App::draw() {
         Config::BACKGROUND_COLOR.b / 255.0f, Config::BACKGROUND_COLOR.a / 255.0f);
     glClear(GL_COLOR_BUFFER_BIT);
 
-    fractalManager->renderCurrentFrame();
+    fractalManager->renderCurrentFrame(screenManager->getScreens(), camera.x, camera.y, camera.zoom, camera.sharp);
 
-    collisionField->renderOutline();
+    collisionField->renderOutline(camera.x / window.getWidth(), camera.y / window.getHeight(), 1.0f / camera.zoom);
 
+    glm::mat4 view = glm::scale(window.getProjection(), glm::vec3(camera.zoom, camera.zoom, 1.0f));
+    view = glm::translate(view, glm::vec3(-camera.x, -camera.y, 0.0f));
     for (Screen* screen : screenManager->getSelectedScreens()) {
-        fractalManager->renderOutline(*screen, input->isStretching(), window.getProjection());
+        fractalManager->renderOutline(*screen, input->isStretching(), view);
     }
 
     if (Config::SHOW_FPS) {
@@ -132,7 +143,7 @@ void App::draw() {
         overlay->drawDebugText(window.getWidth(), window.getHeight(), window.getProjection());
     }
 
-    ui->render(*screenManager, *collisionField, balls);
+    ui->render(*screenManager, *collisionField, balls, camera, { fractalManager->getRenderWidth(), fractalManager->getRenderHeight() });
 
     window.swap();
 }

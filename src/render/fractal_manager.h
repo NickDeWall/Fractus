@@ -14,7 +14,9 @@ public:
     ~FractalManager();
 
     GLuint processFrame(const std::vector<Screen>& screens, int frameCounter, double time);
-    void renderCurrentFrame();
+    void renderCurrentFrame(const std::vector<Screen>& screens, float viewX, float viewY, float zoom, bool sharp);
+    int getRenderWidth() const { return renderWidth; }
+    int getRenderHeight() const { return renderHeight; }
     void renderOutline(const Screen& screen, bool scaling, const glm::mat4& windowProjection);
     GLuint loadPreviousFrame(int frameNum);
     void saveFrame(GLuint texture, int frameNum);
@@ -60,6 +62,7 @@ private:
     };
 
     void uploadStack(const Screen& screen);
+    void drawScreens(const std::vector<Screen>& screens, const glm::mat4& sceneProjection);
     const OutlineCache& outlineGeometry(const Screen& screen);
     void copyFrame(GLuint source, int sourceW, int sourceH, GLuint destination, int destinationW, int destinationH);
     void deleteDelayState(DelayState& state);
@@ -76,6 +79,8 @@ private:
     // Simplified texture management - ping-pong between two textures
     GLuint currentTexture;
     GLuint previousTexture;
+    GLuint viewTexture;
+    int viewWidth, viewHeight;
     
     // OpenGL objects
     GLuint fbo;

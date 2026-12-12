@@ -92,6 +92,8 @@ namespace Config {
     constexpr SDL_Color COLLISION_OVERLAY_COLOR = { 255, 70, 90, 0 };
     constexpr Uint8 COLLISION_OVERLAY_EDGE_ALPHA = 130;
     constexpr float SCREEN_MOTION_SMOOTHING = 0.015f;
+    constexpr float CAMERA_MAX_ZOOM = 16.0f;
+    constexpr float CAMERA_ZOOM_STEP = 1.25f;
     constexpr float BALL_RADIUS = 16.0f;
     constexpr int BALL_SAMPLES = 24;
     constexpr float BALL_GRAVITY = 1800.0f;
@@ -101,10 +103,13 @@ namespace Config {
     constexpr float BALL_MAX_SPEED = 4000.0f;
     constexpr float BALL_THROW_SMOOTHING = 0.05f;
     constexpr float BALL_SKIN = 0.05f;
-    constexpr int BALL_MAX_SUBSTEPS = 8;
-    constexpr int BALL_RESOLVE_PASSES = 3;
+    constexpr float BALL_NORMAL_BAND = 0.25f;
+    constexpr int BALL_MAX_SUBSTEPS = 16;
+    constexpr int BALL_RESOLVE_PASSES = 8;
     constexpr float BALL_MAX_PUSH = 4.0f;
+    constexpr float BALL_PUSH_STEPS = 256.0f;
     constexpr float BALL_MOTION_REACH = 4.0f;
+    constexpr float BALL_FLING_SPEED = 50.0f;
     constexpr float BALL_PINCH_RATIO = 0.1f;
     constexpr int BALL_BURIAL_RINGS = 3;
     constexpr float BALL_WEDGE_GAIN = 0.98f;
@@ -153,10 +158,10 @@ namespace Config {
     constexpr bool WRITE_LOG_FILE = false;
     constexpr const char* LOG_FILE = "fractal_visualizer_log.txt";
 
-    constexpr float RENDER_SCALE = 1.0f;
+    constexpr float RENDER_SCALE = 2.0f;
 
-    constexpr int MAX_RENDER_WIDTH = 3840;
-    constexpr int MAX_RENDER_HEIGHT = 2160;
+    constexpr int MAX_RENDER_WIDTH = 16384;
+    constexpr int MAX_RENDER_HEIGHT = 16384;
 
     constexpr int MAX_CACHED_SURFACES = 20;
     constexpr bool USE_HARDWARE_ACCEL = true;

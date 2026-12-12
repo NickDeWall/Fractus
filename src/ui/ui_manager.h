@@ -8,6 +8,7 @@ class Screen;
 class ScreenManager;
 class CollisionField;
 class Ball;
+struct Camera;
 
 class UiManager {
 public:
@@ -22,7 +23,7 @@ public:
     void closeScreenMenu();
     bool isScreenMenuOpen() const;
 
-    void render(ScreenManager& screenManager, CollisionField& collision, const std::vector<Ball>& balls);
+    void render(ScreenManager& screenManager, CollisionField& collision, const std::vector<Ball>& balls, Camera& camera, SDL_Point canvasSize);
 
 private:
     bool screenMenuOpen = false;
@@ -37,7 +38,7 @@ private:
     std::unordered_map<int, SDL_FPoint> rotationOrigins;
     SDL_FPoint rotationCenter = { 0.0f, 0.0f };
 
-    void drawScreenMenu(ScreenManager& screenManager, const std::vector<Screen*>& selected, CollisionField& collision);
+    void drawScreenMenu(ScreenManager& screenManager, const std::vector<Screen*>& selected, CollisionField& collision, Camera& camera, SDL_Point canvasSize);
     void drawSizeSlider(ScreenManager& screenManager, const std::vector<Screen*>& selected);
     void drawProportions(ScreenManager& screenManager, const std::vector<Screen*>& selected);
     void drawRotationControl(ScreenManager& screenManager, const std::vector<Screen*>& selected);

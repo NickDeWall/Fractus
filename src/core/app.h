@@ -1,6 +1,7 @@
 #pragma once
 #include <memory>
 #include <vector>
+#include "core/camera.h"
 #include "core/window.h"
 #include "input/input_manager.h"
 #include "render/collision_field.h"
@@ -25,6 +26,7 @@ private:
     std::unique_ptr<FractalManager> fractalManager;
     std::unique_ptr<CollisionField> collisionField;
     std::vector<Ball> balls;
+    Camera camera;
     std::unique_ptr<ScreenManager> screenManager;
     std::unique_ptr<OverlayRenderer> overlay;
     std::unique_ptr<UiManager> ui;
