@@ -5,12 +5,12 @@
 #include <SDL2/SDL.h>
 #include "scene/screen.h"
 #include "core/config.h"
-
+ 
 class ScreenManager {
 public:
     ScreenManager(int width, int height);
-
-    void createScreen(SDL_FPoint pos);
+ 
+    Screen& createScreen(SDL_FPoint pos);
     void handleSelection(SDL_FPoint mousePos, bool additive);
     void handleDeleteClick(SDL_FPoint mousePos);
     void updatePointer(SDL_FPoint mousePos, bool enabled);
@@ -18,7 +18,7 @@ public:
     void clearSelection();
     void deleteSelected();
     void handleScaling(int scrollY);
-
+ 
     bool isBoxSelecting() const { return boxActive; }
     SDL_FPoint getBoxStart() const { return boxStart; }
     SDL_FPoint getBoxEnd() const { return boxEnd; }
@@ -28,7 +28,7 @@ public:
     SDL_FPoint selectionCenter() const;
     void update(float dt, int rotateInput);
     void resize(int newWidth, int newHeight);
-
+ 
     SDL_FPoint clampSize(float screenWidth, float screenHeight) const;
     SDL_FPoint clampSizeFree(float screenWidth, float screenHeight) const;
     void beginStretch(SDL_FPoint mousePos);
@@ -43,11 +43,11 @@ public:
         SDL_FPoint velocity;
         int screen;
     };
-
+ 
     SDL_FPoint surfaceVelocity(float x, float y) const;
     Sweep findSweep(float x, float y, float dt) const;
     bool covers(int screen, float x, float y) const;
-
+ 
 private:
     std::vector<Screen> screens;
     std::unordered_set<int> selectedIds;
@@ -67,14 +67,14 @@ private:
     std::unordered_map<int, SDL_FPoint> stretchBaseline;
     int width;
     int height;
-
+ 
     Screen* findScreenAtPosition(float x, float y) const;
     void selectOnly(int id);
     void applyBox();
     static bool screenOverlapsBox(const Screen& screen, SDL_FPoint corner, SDL_FPoint opposite);
     void refreshPrimary();
     Screen* selectSmallestFromCandidates(const std::vector<Screen*>& candidates) const;
-
+ 
     static bool pointInScreen(float px, float py, const Screen& screen);
     static SDL_FPoint rotatePoint(float cx, float cy, float x, float y, float angle);
     static bool pointInRotatedRect(float px, float py, SDL_FPoint rectCenter,
