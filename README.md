@@ -79,8 +79,9 @@ When I made the switch to C++, I was expecting it to be a smooth process since t
 
 ### Possible with 1.1.0:
 
-
 <img width="2562" height="1603" alt="Screenshot 2026-09-22 21590" src="https://github.com/user-attachments/assets/22fb72ef-adf4-4289-a6de-73b3c84dc570" />
+
+<img width="1280" height="800" alt="Screenshot 2026-12-13 010222" src="https://github.com/user-attachments/assets/6d65eaeb-64e9-49e5-9b07-e2f392cb842f" />
 
 <img width="2559" height="1439" alt="Screenshot 2026-09-19 001942" src="https://github.com/user-attachments/assets/367fc7a2-b8b9-4711-8368-d701a2a77b44" />
 
