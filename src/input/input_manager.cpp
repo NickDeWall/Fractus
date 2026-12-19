@@ -48,7 +48,7 @@ void InputManager::handleEvent(const SDL_Event& event) {
             SDL_GetMouseState(&x, &y);
             camera.zoomAt({ static_cast<float>(x), static_cast<float>(y) },
                 std::pow(Config::CAMERA_ZOOM_STEP, static_cast<float>(event.wheel.y)), Config::CAMERA_MAX_ZOOM);
-            camera.clamp(static_cast<float>(window.getWidth()), static_cast<float>(window.getHeight()));
+            camera.clamp(static_cast<float>(screens.getWidth()), static_cast<float>(screens.getHeight()), static_cast<float>(window.getWidth()), static_cast<float>(window.getHeight()));
         } else {
             screens.handleScaling(event.wheel.y);
         }
@@ -120,7 +120,7 @@ void InputManager::handleMouseDown(const SDL_MouseButtonEvent& event) {
 }
 
 void InputManager::update(float deltaTime) {
-    camera.clamp(static_cast<float>(window.getWidth()), static_cast<float>(window.getHeight()));
+    camera.clamp(static_cast<float>(screens.getWidth()), static_cast<float>(screens.getHeight()), static_cast<float>(window.getWidth()), static_cast<float>(window.getHeight()));
     const SDL_FPoint mousePos = worldMouse();
 
     if (heldBall >= 0) {

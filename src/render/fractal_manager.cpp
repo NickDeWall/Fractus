@@ -54,13 +54,11 @@ void FractalManager::computeRenderSize(int w, int h, int& outW, int& outH) {
     }
 }
 
-FractalManager::FractalManager(int width, int height, const glm::mat4& projection)
+FractalManager::FractalManager(int width, int height)
     : width(width), height(height), viewTexture(0), viewWidth(0), viewHeight(0) {
     computeRenderSize(width, height, renderWidth, renderHeight);
     currentTexture = createTexture(renderWidth, renderHeight);
     previousTexture = createTexture(renderWidth, renderHeight);
-    
-    this->projection = projection;
     compositeShaderProgram = ShaderManager::createShaderProgram(SCREEN_VERTEX_SHADER, COMPOSITE_FRAGMENT_SHADER);
     const std::string fragmentShader = DisplayModes::buildFragmentShader();
     screenShaderProgram = ShaderManager::createShaderProgram(SCREEN_VERTEX_SHADER, fragmentShader.c_str());
@@ -517,9 +515,7 @@ GLuint FractalManager::processFrame(const std::vector<Screen>& screens, int fram
     return previousTexture;
 }
 
-void FractalManager::resize(int newWidth, int newHeight, const glm::mat4& newProjection) {
-    projection = newProjection;
-
+void FractalManager::resize(int newWidth, int newHeight) {
     if (newWidth <= 0 || newHeight <= 0) return;
 
     int newRenderWidth = 0, newRenderHeight = 0;
@@ -587,35 +583,38 @@ void FractalManager::resize(int newWidth, int newHeight, const glm::mat4& newPro
     renderHeight = newRenderHeight;
 }
 
-void FractalManager::renderCurrentFrame(const std::vector<Screen>& screens, float viewX, float viewY, float zoom, bool sharp) {
+void FractalManager::renderCurrentFrame(const std::vector<Screen>& screens, const Camera& camera, int windowWidth, int windowHeight) {
+    const float spanX = windowWidth / camera.scale();
+    const float spanY = windowHeight / camera.scale();
     GLuint source = previousTexture;
-    glm::mat4 model = glm::translate(glm::mat4(1.0f), glm::vec3(-viewX * zoom, -viewY * zoom, 0.0f));
-    model = glm::scale(model, glm::vec3(width * zoom, height * zoom, 1.0f));
+    glm::mat4 projection = camera.view(static_cast<float>(windowWidth), static_cast<float>(windowHeight));
+    glm::mat4 model = glm::scale(glm::mat4(1.0f), glm::vec3(width, height, 1.0f));
 
-    if (sharp && zoom > 1.0f) {
-        if (viewTexture == 0 || viewWidth != width || viewHeight != height) {
+    if (camera.sharp && spanX < width && spanY < height) {
+        if (viewTexture == 0 || viewWidth != windowWidth || viewHeight != windowHeight) {
             glDeleteTextures(1, &viewTexture);
-            viewTexture = createTexture(width, height);
-            viewWidth = width;
-            viewHeight = height;
+            viewTexture = createTexture(windowWidth, windowHeight);
+            viewWidth = windowWidth;
+            viewHeight = windowHeight;
         }
 
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, viewTexture, 0);
-        glViewport(0, 0, width, height);
+        glViewport(0, 0, windowWidth, windowHeight);
         glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
         glClear(GL_COLOR_BUFFER_BIT);
         glEnable(GL_BLEND);
         glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 
-        drawScreens(screens, glm::ortho(viewX, viewX + width / zoom, height - viewY, height - viewY - height / zoom, -1.0f, 1.0f));
+        drawScreens(screens, glm::ortho(camera.x, camera.x + spanX, height - camera.y, height - camera.y - spanY, -1.0f, 1.0f));
 
         source = viewTexture;
-        model = glm::scale(glm::mat4(1.0f), glm::vec3(width, height, 1.0f));
+        projection = glm::ortho(0.0f, static_cast<float>(windowWidth), static_cast<float>(windowHeight), 0.0f, -1.0f, 1.0f);
+        model = glm::scale(glm::mat4(1.0f), glm::vec3(windowWidth, windowHeight, 1.0f));
     }
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glViewport(0, 0, width, height);
+    glViewport(0, 0, windowWidth, windowHeight);
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
     

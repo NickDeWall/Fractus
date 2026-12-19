@@ -7,7 +7,7 @@ App::App()
     : window("Fractus", Config::SCREEN_WIDTH, Config::SCREEN_HEIGHT),
       frameCounter(0), framesUntilFullscreen(-1), elapsedTime(0.0), deltaTime(0.0f),
       lastFrameCounter(SDL_GetPerformanceCounter()) {
-    fractalManager = std::make_unique<FractalManager>(window.getWidth(), window.getHeight(), window.getProjection());
+    fractalManager = std::make_unique<FractalManager>(window.getWidth(), window.getHeight());
     collisionField = std::make_unique<CollisionField>();
     screenManager = std::make_unique<ScreenManager>(window.getWidth(), window.getHeight());
     overlay = std::make_unique<OverlayRenderer>();
@@ -49,7 +49,7 @@ void App::run() {
 
         if (window.applyPendingResize()) {
             screenManager->resize(window.getWidth(), window.getHeight());
-            fractalManager->resize(window.getWidth(), window.getHeight(), window.getProjection());
+            fractalManager->resize(window.getWidth(), window.getHeight());
         }
 
         if (window.isMinimized()) {
@@ -125,12 +125,11 @@ void App::draw() {
         Config::BACKGROUND_COLOR.b / 255.0f, Config::BACKGROUND_COLOR.a / 255.0f);
     glClear(GL_COLOR_BUFFER_BIT);
 
-    fractalManager->renderCurrentFrame(screenManager->getScreens(), camera.x, camera.y, camera.zoom, camera.sharp);
+    fractalManager->renderCurrentFrame(screenManager->getScreens(), camera, window.getWidth(), window.getHeight());
 
-    collisionField->renderOutline(camera.x / window.getWidth(), camera.y / window.getHeight(), 1.0f / camera.zoom);
+    collisionField->renderOutline(camera.x / window.getWidth(), camera.y / window.getHeight(), 1.0f / camera.zoom, 1.0f / camera.zoom);
 
-    glm::mat4 view = glm::scale(window.getProjection(), glm::vec3(camera.zoom, camera.zoom, 1.0f));
-    view = glm::translate(view, glm::vec3(-camera.x, -camera.y, 0.0f));
+    const glm::mat4 view = camera.view(static_cast<float>(window.getWidth()), static_cast<float>(window.getHeight()));
     for (Screen* screen : screenManager->getSelectedScreens()) {
         fractalManager->renderOutline(*screen, input->isStretching(), view);
     }

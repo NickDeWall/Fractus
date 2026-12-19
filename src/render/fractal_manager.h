@@ -7,20 +7,21 @@
 #include <deque>
 #include "scene/screen.h"
 #include "core/config.h"
+#include "core/camera.h"
 
 class FractalManager {
 public:
-    FractalManager(int width, int height, const glm::mat4& projection);
+    FractalManager(int width, int height);
     ~FractalManager();
 
     GLuint processFrame(const std::vector<Screen>& screens, int frameCounter, double time);
-    void renderCurrentFrame(const std::vector<Screen>& screens, float viewX, float viewY, float zoom, bool sharp);
+    void renderCurrentFrame(const std::vector<Screen>& screens, const Camera& camera, int windowWidth, int windowHeight);
     int getRenderWidth() const { return renderWidth; }
     int getRenderHeight() const { return renderHeight; }
     void renderOutline(const Screen& screen, bool scaling, const glm::mat4& windowProjection);
     GLuint loadPreviousFrame(int frameNum);
     void saveFrame(GLuint texture, int frameNum);
-    void resize(int newWidth, int newHeight, const glm::mat4& newProjection);
+    void resize(int newWidth, int newHeight);
     
 
 private:
@@ -74,7 +75,6 @@ private:
     static void computeRenderSize(int w, int h, int& outW, int& outH);
     GLuint compositeShaderProgram;
     GLuint screenShaderProgram;
-    glm::mat4 projection;
 
     // Simplified texture management - ping-pong between two textures
     GLuint currentTexture;

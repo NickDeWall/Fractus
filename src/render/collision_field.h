@@ -13,7 +13,7 @@ public:
     CollisionField& operator=(const CollisionField&) = delete;
 
     void update(GLuint canvas, int newWindowWidth, int newWindowHeight, float deltaTime);
-    void renderOutline(float originU, float originV, float scale);
+    void renderOutline(float originU, float originV, float spanU, float spanV);
 
     float sample(float x, float y) const;
     float depth(float x, float y) const;

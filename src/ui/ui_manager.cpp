@@ -106,7 +106,7 @@ void UiManager::render(ScreenManager& screenManager, CollisionField& collision, 
     const SDL_Color ballColor = Config::BALL_COLOR;
     for (const Ball& ball : balls) {
         const SDL_FPoint center = camera.toWindow({ ball.getX(), ball.getY() });
-        ImGui::GetBackgroundDrawList()->AddCircleFilled(ImVec2(center.x, center.y), Config::BALL_RADIUS * camera.zoom,
+        ImGui::GetBackgroundDrawList()->AddCircleFilled(ImVec2(center.x, center.y), Config::BALL_RADIUS * camera.scale(),
             IM_COL32(ballColor.r, ballColor.g, ballColor.b, ballColor.a));
     }
 
@@ -170,8 +170,7 @@ void UiManager::drawScreenMenu(ScreenManager& screenManager, const std::vector<S
         const ImGuiColorEditFlags colorFlags = ImGuiColorEditFlags_InputHSV | ImGuiColorEditFlags_AlphaBar |
             ImGuiColorEditFlags_AlphaPreviewHalf | ImGuiColorEditFlags_Float;
 
-        const ImGuiStyle& style = ImGui::GetStyle();
-        ImGui::SetNextItemWidth(ImGui::GetWindowWidth() - style.WindowPadding.x * 2.0f - style.ScrollbarSize);
+        ImGui::SetNextItemWidth(-FLT_MIN);
         if (ImGui::ColorPicker4("##color", hsva, colorFlags)) {
             for (Screen* screen : selected) {
                 screen->setHue(hsva[0]);
@@ -182,28 +181,27 @@ void UiManager::drawScreenMenu(ScreenManager& screenManager, const std::vector<S
         }
 
         ImGui::Spacing();
-        if (ImGui::CollapsingHeader("Global")) {
-            ImGui::Text("Canvas %d x %d, zoom %.2fx", canvasSize.x, canvasSize.y, camera.zoom);
-            ImGui::Checkbox("Sharp zoom", &camera.sharp);
-            ImGui::Checkbox("Show hitboxes", &collision.visible);
+        ImGui::SeparatorText("Global");
+        ImGui::Text("Canvas %d x %d, zoom %.2fx", canvasSize.x, canvasSize.y, camera.zoom);
+        ImGui::Checkbox("Sharp zoom", &camera.sharp);
+        ImGui::Checkbox("Show hitboxes", &collision.visible);
 
-            const ImGuiSliderFlags hitboxFlags = ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoRoundToFormat;
-            ImGui::SetNextItemWidth(-FLT_MIN);
-            ImGui::SliderFloat("##hitboxFloor", &collision.floorLevel, 0.0f, 1.0f, "Floor %.3f", hitboxFlags);
-            ImGui::SetNextItemWidth(-FLT_MIN);
-            ImGui::SliderFloat("##hitboxFraction", &collision.fraction, 0.0f, 1.0f, "Peak fraction %.3f", hitboxFlags);
-            ImGui::SetNextItemWidth(-FLT_MIN);
-            ImGui::SliderFloat("##hitboxNeighborhood", &collision.neighborhood, 0.0f, Config::COLLISION_MAX_NEIGHBORHOOD,
-                "Neighborhood %.0f px", hitboxFlags);
-            ImGui::SetNextItemWidth(-FLT_MIN);
-            ImGui::SliderFloat("##hitboxSmoothness", &collision.smoothness, 0.0f, Config::COLLISION_MAX_SMOOTHNESS,
-                "Smoothness %.1f px", hitboxFlags);
-            ImGui::SetNextItemWidth(-FLT_MIN);
-            ImGui::SliderFloat("##hitboxThreshold", &collision.threshold, 0.05f, 0.95f, "Threshold %.2f", hitboxFlags);
-            ImGui::SetNextItemWidth(-FLT_MIN);
-            ImGui::SliderFloat("##hitboxTime", &collision.timeSmoothing, 0.0f, Config::COLLISION_MAX_TIME_SMOOTHING,
-                "Time smoothing %.0f ms", hitboxFlags);
-        }
+        const ImGuiSliderFlags hitboxFlags = ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoRoundToFormat;
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::SliderFloat("##hitboxFloor", &collision.floorLevel, 0.0f, 1.0f, "Floor %.3f", hitboxFlags);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::SliderFloat("##hitboxFraction", &collision.fraction, 0.0f, 1.0f, "Peak fraction %.3f", hitboxFlags);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::SliderFloat("##hitboxNeighborhood", &collision.neighborhood, 0.0f, Config::COLLISION_MAX_NEIGHBORHOOD,
+            "Neighborhood %.0f px", hitboxFlags);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::SliderFloat("##hitboxSmoothness", &collision.smoothness, 0.0f, Config::COLLISION_MAX_SMOOTHNESS,
+            "Smoothness %.1f px", hitboxFlags);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::SliderFloat("##hitboxThreshold", &collision.threshold, 0.05f, 0.95f, "Threshold %.2f", hitboxFlags);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::SliderFloat("##hitboxTime", &collision.timeSmoothing, 0.0f, Config::COLLISION_MAX_TIME_SMOOTHING,
+            "Time smoothing %.0f ms", hitboxFlags);
     }
     ImGui::End();
 }
