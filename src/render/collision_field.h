@@ -79,7 +79,7 @@ private:
 };
 
 inline float CollisionField::sampleGrid(const unsigned char* data, int width, int height, float u, float v) {
-    if (!data || width <= 0 || height <= 0) return 0.0f;
+    if (!data || width <= 0 || height <= 0 || u < 0.0f || u > 1.0f || v < 0.0f || v > 1.0f) return 0.0f;
 
     const float x = std::clamp(u * width - 0.5f, 0.0f, static_cast<float>(width - 1));
     const float y = std::clamp(v * height - 0.5f, 0.0f, static_cast<float>(height - 1));

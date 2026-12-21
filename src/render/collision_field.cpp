@@ -87,7 +87,8 @@ namespace {
         uniform vec4 view;
         out vec4 fragColor;
         void main() {
-            float value = texture(field, view.xy + uv * view.zw).r;
+            vec2 at = view.xy + uv * view.zw;
+            float value = all(greaterThanEqual(at, vec2(0.0))) && all(lessThanEqual(at, vec2(1.0))) ? texture(field, at).r : 0.0;
             float pixels = (value - threshold) / max(fwidth(value), 1e-5);
             fragColor = vec4(tint, clamp(1.5 - abs(pixels), 0.0, 1.0) * edgeAlpha);
         }

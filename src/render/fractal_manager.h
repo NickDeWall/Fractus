@@ -11,7 +11,7 @@
 
 class FractalManager {
 public:
-    FractalManager(int width, int height);
+    FractalManager(int width, int height, float renderScale = Config::RENDER_SCALE);
     ~FractalManager();
 
     GLuint processFrame(const std::vector<Screen>& screens, int frameCounter, double time);
@@ -63,7 +63,17 @@ private:
     };
 
     void uploadStack(const Screen& screen);
-    void drawScreens(const std::vector<Screen>& screens, const glm::mat4& sceneProjection);
+    struct Detail {
+        GLuint texture = 0;
+        int size = 0;
+        glm::vec4 rect{ 0.0f };
+        glm::vec2 extent{ 0.0f };
+    };
+
+    void drawScreens(const std::vector<Screen>& screens, const glm::mat4& sceneProjection, float magnify = 1.0f, const std::vector<int>* detailOf = nullptr);
+    glm::mat4 screenModel(const Screen& screen) const;
+    bool detailable(const Screen& screen) const;
+    std::vector<int> renderDetails(const std::vector<Screen>& screens, const Camera& camera, int windowWidth, int windowHeight);
     const OutlineCache& outlineGeometry(const Screen& screen);
     void copyFrame(GLuint source, int sourceW, int sourceH, GLuint destination, int destinationW, int destinationH);
     void deleteDelayState(DelayState& state);
@@ -72,7 +82,8 @@ private:
 
     int width, height;
     int renderWidth, renderHeight;
-    static void computeRenderSize(int w, int h, int& outW, int& outH);
+    float renderScale;
+    void computeRenderSize(int w, int h, int& outW, int& outH) const;
     GLuint compositeShaderProgram;
     GLuint screenShaderProgram;
 
@@ -91,4 +102,5 @@ private:
     GLuint vao, vbo;
     GLuint outlineVao, outlineVbo;
     std::unordered_map<int, OutlineCache> outlines;
+    std::vector<Detail> details;
 };

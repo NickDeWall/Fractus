@@ -159,6 +159,10 @@ namespace Config {
     constexpr const char* LOG_FILE = "fractal_visualizer_log.txt";
 
     constexpr float RENDER_SCALE = 2.0f;
+    constexpr float DETAIL_SLOT_RATIO = 1.5f;
+    constexpr int DETAIL_MAX_SIZE = 4096;
+    constexpr float DETAIL_MIN_GAIN = 1.1f;
+    constexpr float DETAIL_PADDING = 4.0f;
 
     constexpr int MAX_RENDER_WIDTH = 16384;
     constexpr int MAX_RENDER_HEIGHT = 16384;

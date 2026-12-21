@@ -61,6 +61,10 @@ namespace {
         const float PI = 3.14159265359;
         in vec2 vTexCoord;
         uniform sampler2D tex;
+        uniform sampler2D detail;
+        uniform vec4 detailRect;
+        uniform vec2 detailExtent;
+        uniform float magnifySmooth;
         uniform vec4 color;
         uniform float aspect;
         uniform int overlay;
@@ -108,11 +112,11 @@ namespace {
             return any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)));
         }
 
-        vec4 sampleBilinear(vec2 uv) {
+        vec4 sampleBilinear(sampler2D tex, vec2 uv) {
             return textureLod(tex, uv, 0.0);
         }
 
-        vec4 sampleBicubic(vec2 uv) {
+        vec4 sampleBicubic(sampler2D tex, vec2 uv) {
             vec2 size = vec2(textureSize(tex, 0));
             vec2 texel = 1.0 / size;
             vec2 position = uv * size - 0.5;
@@ -144,29 +148,27 @@ namespace {
             return max(result, vec4(0.0));
         }
 
-        vec4 readCanvas(vec2 uv) {
+        vec4 readFrom(sampler2D tex, vec2 uv, vec2 dx, vec2 dy) {
             vec2 size = vec2(textureSize(tex, 0));
-            vec2 stepX = dFdx(uv) * size;
-            vec2 stepY = dFdy(uv) * size;
+            vec2 stepX = dx * size;
+            vec2 stepY = dy * size;
             float longAxis = max(length(stepX), length(stepY));
-
-            if (offCanvas(uv)) return vec4(0.0);
 
             if (longAxis <= 1.0) {
                 float magnification = 1.0 / max(longAxis, 1e-4);
-                float radius = min(MAGNIFY_SMOOTH_STRENGTH * log2(max(magnification, 1.0)), MAGNIFY_SMOOTH_MAX);
-                if (radius <= 0.0) return SAMPLE_FILTER(uv);
+                float radius = magnifySmooth * min(MAGNIFY_SMOOTH_STRENGTH * log2(max(magnification, 1.0)), MAGNIFY_SMOOTH_MAX);
+                if (radius <= 0.0) return SAMPLE_FILTER(tex, uv);
 
                 vec2 spread = radius * 0.5 / size;
-                vec4 middle = SAMPLE_FILTER(uv);
-                vec4 corners = sampleBilinear(uv + vec2(spread.x, spread.y))
-                    + sampleBilinear(uv + vec2(-spread.x, spread.y))
-                    + sampleBilinear(uv + vec2(spread.x, -spread.y))
-                    + sampleBilinear(uv + vec2(-spread.x, -spread.y));
+                vec4 middle = SAMPLE_FILTER(tex, uv);
+                vec4 corners = sampleBilinear(tex, uv + vec2(spread.x, spread.y))
+                    + sampleBilinear(tex, uv + vec2(-spread.x, spread.y))
+                    + sampleBilinear(tex, uv + vec2(spread.x, -spread.y))
+                    + sampleBilinear(tex, uv + vec2(-spread.x, -spread.y));
                 return (middle * 2.0 + corners) / 6.0;
             }
 
-            if (ANISO_SAMPLES < 2) return SAMPLE_FILTER(uv);
+            if (ANISO_SAMPLES < 2) return SAMPLE_FILTER(tex, uv);
 
             vec2 major = (length(stepX) > length(stepY) ? stepX : stepY) / size;
             int taps = int(min(ceil(longAxis), float(ANISO_SAMPLES)));
@@ -174,9 +176,24 @@ namespace {
             vec4 total = vec4(0.0);
             for (int tap = 0; tap < taps; ++tap) {
                 float offset = (float(tap) + 0.5) / float(taps) - 0.5;
-                total += sampleBilinear(uv + major * offset);
+                total += sampleBilinear(tex, uv + major * offset);
             }
             return total / float(taps);
+        }
+
+        vec4 readCanvas(vec2 uv) {
+            vec2 dx = dFdx(uv);
+            vec2 dy = dFdy(uv);
+            if (offCanvas(uv)) return vec4(0.0);
+            if (detailRect.z > 0.0) {
+                vec2 scale = detailExtent / detailRect.zw;
+                vec2 local = (uv - detailRect.xy) * scale;
+                vec2 margin = 2.0 / vec2(textureSize(detail, 0));
+                if (all(greaterThanEqual(local, margin)) && all(lessThanEqual(local, detailExtent - margin))) {
+                    return readFrom(detail, local, dx * scale, dy * scale);
+                }
+            }
+            return readFrom(tex, uv, dx, dy);
         }
 
         float shapeDistance(vec2 p) {

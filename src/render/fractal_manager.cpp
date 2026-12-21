@@ -39,8 +39,8 @@ namespace {
     )";
 }
 
-void FractalManager::computeRenderSize(int w, int h, int& outW, int& outH) {
-    const float scale = (Config::RENDER_SCALE > 0.0f) ? Config::RENDER_SCALE : 1.0f;
+void FractalManager::computeRenderSize(int w, int h, int& outW, int& outH) const {
+    const float scale = (renderScale > 0.0f) ? renderScale : 1.0f;
     outW = std::max(1, static_cast<int>(w * scale));
     outH = std::max(1, static_cast<int>(h * scale));
     GLint largest = 0;
@@ -54,8 +54,8 @@ void FractalManager::computeRenderSize(int w, int h, int& outW, int& outH) {
     }
 }
 
-FractalManager::FractalManager(int width, int height)
-    : width(width), height(height), viewTexture(0), viewWidth(0), viewHeight(0) {
+FractalManager::FractalManager(int width, int height, float renderScale)
+    : width(width), height(height), renderScale(renderScale), viewTexture(0), viewWidth(0), viewHeight(0) {
     computeRenderSize(width, height, renderWidth, renderHeight);
     currentTexture = createTexture(renderWidth, renderHeight);
     previousTexture = createTexture(renderWidth, renderHeight);
@@ -114,6 +114,7 @@ FractalManager::~FractalManager() {
     glDeleteTextures(1, &currentTexture);
     glDeleteTextures(1, &previousTexture);
     glDeleteTextures(1, &viewTexture);
+    for (Detail& detail : details) glDeleteTextures(1, &detail.texture);
     glDeleteFramebuffers(1, &fbo);
     glDeleteBuffers(1, &vbo);
     glDeleteVertexArrays(1, &vao);
@@ -353,9 +354,11 @@ void FractalManager::deleteDelayState(DelayState& state) {
 
 GLuint FractalManager::screenTexture(const Screen& screen) const {
     if (screen.getDelay() > 0.0f) {
-        return delayed.at(screen.getId()).held.texture;
+        const auto found = delayed.find(screen.getId());
+        return found != delayed.end() && found->second.held.texture ? found->second.held.texture : previousTexture;
     }
-    return snapshots.at(screen.getUpdateRate()).texture;
+    const auto found = snapshots.find(screen.getUpdateRate());
+    return found != snapshots.end() ? found->second.texture : previousTexture;
 }
 
 void FractalManager::updateSnapshots(const std::vector<Screen>& screens, double time) {
@@ -431,15 +434,115 @@ void FractalManager::clearSnapshots() {
     delayed.clear();
 }
 
-void FractalManager::drawScreens(const std::vector<Screen>& screens, const glm::mat4& sceneProjection) {
-    for (const auto& screen : screens) {
+glm::mat4 FractalManager::screenModel(const Screen& screen) const {
+    glm::mat4 model = glm::mat4(1.0f);
+    model = glm::translate(model, glm::vec3(screen.getX(), height - screen.getY(), 0.0f));
+    model = glm::rotate(model, glm::radians(-screen.getRotation() + 180), glm::vec3(0.0f, 0.0f, 1.0f));
+    model = glm::translate(model, glm::vec3(screen.getWidth()/2.0f, -screen.getHeight()/2.0f, 0.0f));
+    return glm::scale(model, glm::vec3(-(float)screen.getWidth(), (float)screen.getHeight(), 1.0f));
+}
+
+bool FractalManager::detailable(const Screen& screen) const {
+    if (screen.getDelay() > 0.0f || screen.getStack().empty()) return false;
+    for (const ModeEntry& entry : screen.getStack()) {
+        if (entry.muted) continue;
+        const ModeKind kind = DisplayModes::get(entry.mode).kind;
+        if (kind == ModeKind::Shape || kind == ModeKind::Geometry) return false;
+    }
+    return true;
+}
+
+std::vector<int> FractalManager::renderDetails(const std::vector<Screen>& screens, const Camera& camera, int windowWidth, int windowHeight) {
+    std::vector<int> detailOf(screens.size(), -1);
+    const float viewDensity = camera.scale();
+    const float canvasDensity = static_cast<float>(renderWidth) / width;
+    const glm::vec2 view[4] = {
+        { camera.x, camera.y },
+        { camera.x + windowWidth / viewDensity, camera.y },
+        { camera.x, camera.y + windowHeight / viewDensity },
+        { camera.x + windowWidth / viewDensity, camera.y + windowHeight / viewDensity },
+    };
+    GLint largest = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &largest);
+    const int slot = std::min({ static_cast<int>(std::ceil(std::max(windowWidth, windowHeight) * Config::DETAIL_SLOT_RATIO)), Config::DETAIL_MAX_SIZE, static_cast<int>(largest) });
+    size_t used = 0;
+
+    for (size_t i = 0; i < screens.size(); ++i) {
+        const Screen& screen = screens[i];
+        if (!detailable(screen)) continue;
+        const float shrink = std::max(std::fabs(screen.getWidth()) / width, std::fabs(screen.getHeight()) / height);
+        float density = viewDensity * shrink;
+        if (density <= canvasDensity * Config::DETAIL_MIN_GAIN) continue;
+
+        const glm::mat4 inverse = glm::inverse(screenModel(screen));
+        glm::vec2 low(1.0f);
+        glm::vec2 high(0.0f);
+        for (const glm::vec2& corner : view) {
+            const glm::vec4 q = inverse * glm::vec4(corner.x, height - corner.y, 0.0f, 1.0f);
+            low = glm::min(low, glm::vec2(q));
+            high = glm::max(high, glm::vec2(q));
+        }
+        low = glm::clamp(low, 0.0f, 1.0f);
+        high = glm::clamp(high, 0.0f, 1.0f);
+        if (high.x <= low.x || high.y <= low.y) continue;
+
+        glm::vec2 region = (high - low) * glm::vec2(width, height);
+        density = std::min(density, slot / std::max(region.x, region.y));
+        if (density <= canvasDensity * Config::DETAIL_MIN_GAIN) continue;
+        const glm::vec2 pad = glm::vec2(Config::DETAIL_PADDING / density);
+        glm::vec2 origin = glm::max(low * glm::vec2(width, height) - pad, glm::vec2(0.0f));
+        const glm::vec2 end = glm::min(high * glm::vec2(width, height) + pad, glm::vec2(width, height));
+        region = end - origin;
+        density = std::min(density, slot / std::max(region.x, region.y));
+        const int pixelsX = std::max(1, static_cast<int>(std::ceil(region.x * density)));
+        const int pixelsY = std::max(1, static_cast<int>(std::ceil(region.y * density)));
+
+        if (used == details.size()) details.emplace_back();
+        Detail& detail = details[used];
+        if (detail.size != slot) {
+            glDeleteTextures(1, &detail.texture);
+            detail.texture = createTexture(slot, slot);
+            detail.size = slot;
+        }
+        detail.rect = { origin.x / width, origin.y / height, region.x / width, region.y / height };
+        detail.extent = { static_cast<float>(pixelsX) / slot, static_cast<float>(pixelsY) / slot };
+
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, detail.texture, 0);
+        glViewport(0, 0, pixelsX, pixelsY);
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(0, 0, pixelsX, pixelsY);
+        glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glDisable(GL_SCISSOR_TEST);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        drawScreens(screens, glm::ortho(origin.x, origin.x + region.x, height - origin.y, height - origin.y - region.y, -1.0f, 1.0f), 0.0f);
+        detailOf[i] = static_cast<int>(used++);
+    }
+    return detailOf;
+}
+
+void FractalManager::drawScreens(const std::vector<Screen>& screens, const glm::mat4& sceneProjection, float magnify, const std::vector<int>* detailOf) {
+    for (size_t index = 0; index < screens.size(); ++index) {
+        const Screen& screen = screens[index];
         glUseProgram(screenShaderProgram);
-        
-        glm::mat4 model = glm::mat4(1.0f);
-        model = glm::translate(model, glm::vec3(screen.getX(), height - screen.getY(), 0.0f));
-        model = glm::rotate(model, glm::radians(-screen.getRotation() + 180), glm::vec3(0.0f, 0.0f, 1.0f));
-        model = glm::translate(model, glm::vec3(screen.getWidth()/2.0f, -screen.getHeight()/2.0f, 0.0f));
-        model = glm::scale(model, glm::vec3(-(float)screen.getWidth(), (float)screen.getHeight(), 1.0f));
+        const glm::mat4 model = screenModel(screen);
+        const int detail = detailOf ? (*detailOf)[index] : -1;
+        glUniform1f(glGetUniformLocation(screenShaderProgram, "magnifySmooth"), magnify);
+        glUniform1i(glGetUniformLocation(screenShaderProgram, "detail"), 1);
+        if (detail >= 0) {
+            const Detail& source = details[detail];
+            glUniform4f(glGetUniformLocation(screenShaderProgram, "detailRect"), source.rect.x, source.rect.y, source.rect.z, source.rect.w);
+            glUniform2f(glGetUniformLocation(screenShaderProgram, "detailExtent"), source.extent.x, source.extent.y);
+            glActiveTexture(GL_TEXTURE1);
+            glBindTexture(GL_TEXTURE_2D, source.texture);
+        } else {
+            glUniform4f(glGetUniformLocation(screenShaderProgram, "detailRect"), 0.0f, 0.0f, 0.0f, 0.0f);
+            glActiveTexture(GL_TEXTURE1);
+            glBindTexture(GL_TEXTURE_2D, 0);
+        }
+        glActiveTexture(GL_TEXTURE0);
         
         GLint projLoc = glGetUniformLocation(screenShaderProgram, "projection");
         GLint modelLoc = glGetUniformLocation(screenShaderProgram, "model");
@@ -591,6 +694,7 @@ void FractalManager::renderCurrentFrame(const std::vector<Screen>& screens, cons
     glm::mat4 model = glm::scale(glm::mat4(1.0f), glm::vec3(width, height, 1.0f));
 
     if (camera.sharp && spanX < width && spanY < height) {
+        const std::vector<int> detailOf = renderDetails(screens, camera, windowWidth, windowHeight);
         if (viewTexture == 0 || viewWidth != windowWidth || viewHeight != windowHeight) {
             glDeleteTextures(1, &viewTexture);
             viewTexture = createTexture(windowWidth, windowHeight);
@@ -606,7 +710,7 @@ void FractalManager::renderCurrentFrame(const std::vector<Screen>& screens, cons
         glEnable(GL_BLEND);
         glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 
-        drawScreens(screens, glm::ortho(camera.x, camera.x + spanX, height - camera.y, height - camera.y - spanY, -1.0f, 1.0f));
+        drawScreens(screens, glm::ortho(camera.x, camera.x + spanX, height - camera.y, height - camera.y - spanY, -1.0f, 1.0f), 0.0f, &detailOf);
 
         source = viewTexture;
         projection = glm::ortho(0.0f, static_cast<float>(windowWidth), static_cast<float>(windowHeight), 0.0f, -1.0f, 1.0f);
