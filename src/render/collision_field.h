@@ -18,6 +18,7 @@ public:
     float sample(float x, float y) const;
     float depth(float x, float y) const;
     bool solid(float x, float y) const;
+    GLuint texture() const { return textures[0]; }
 
     static float sampleGrid(const unsigned char* data, int width, int height, float u, float v);
 
