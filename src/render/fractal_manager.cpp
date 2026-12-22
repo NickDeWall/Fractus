@@ -694,7 +694,6 @@ void FractalManager::renderCurrentFrame(const std::vector<Screen>& screens, cons
     glm::mat4 model = glm::scale(glm::mat4(1.0f), glm::vec3(width, height, 1.0f));
 
     if (camera.sharp && spanX < width && spanY < height) {
-        const std::vector<int> detailOf = renderDetails(screens, camera, windowWidth, windowHeight);
         if (viewTexture == 0 || viewWidth != windowWidth || viewHeight != windowHeight) {
             glDeleteTextures(1, &viewTexture);
             viewTexture = createTexture(windowWidth, windowHeight);
@@ -702,15 +701,34 @@ void FractalManager::renderCurrentFrame(const std::vector<Screen>& screens, cons
             viewHeight = windowHeight;
         }
 
-        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, viewTexture, 0);
-        glViewport(0, 0, windowWidth, windowHeight);
-        glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
-        glClear(GL_COLOR_BUFFER_BIT);
-        glEnable(GL_BLEND);
-        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        const auto pixel = [&](float world, int limit) { return std::clamp(static_cast<int>(std::lround(world * camera.scale())), 0, limit); };
+        for (float top = std::floor(camera.y / height) * height; top < camera.y + spanY; top += height) {
+            for (float left = std::floor(camera.x / width) * width; left < camera.x + spanX; left += width) {
+                const int x0 = pixel(left - camera.x, windowWidth);
+                const int x1 = pixel(left + width - camera.x, windowWidth);
+                const int y0 = pixel(top - camera.y, windowHeight);
+                const int y1 = pixel(top + height - camera.y, windowHeight);
+                if (x1 <= x0 || y1 <= y0) continue;
 
-        drawScreens(screens, glm::ortho(camera.x, camera.x + spanX, height - camera.y, height - camera.y - spanY, -1.0f, 1.0f), 0.0f, &detailOf);
+                Camera tile = camera;
+                tile.x -= left;
+                tile.y -= top;
+                const std::vector<int> detailOf = renderDetails(screens, tile, windowWidth, windowHeight);
+
+                glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+                glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, viewTexture, 0);
+                glViewport(0, 0, windowWidth, windowHeight);
+                glEnable(GL_SCISSOR_TEST);
+                glScissor(x0, y0, x1 - x0, y1 - y0);
+                glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+                glClear(GL_COLOR_BUFFER_BIT);
+                glEnable(GL_BLEND);
+                glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+
+                drawScreens(screens, glm::ortho(tile.x, tile.x + spanX, height - tile.y, height - tile.y - spanY, -1.0f, 1.0f), 0.0f, &detailOf);
+                glDisable(GL_SCISSOR_TEST);
+            }
+        }
 
         source = viewTexture;
         projection = glm::ortho(0.0f, static_cast<float>(windowWidth), static_cast<float>(windowHeight), 0.0f, -1.0f, 1.0f);
