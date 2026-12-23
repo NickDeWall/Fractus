@@ -68,6 +68,8 @@ private:
         int size = 0;
         glm::vec4 rect{ 0.0f };
         glm::vec2 extent{ 0.0f };
+        float density = 0.0f;
+        bool fresh = false;
     };
 
     void drawScreens(const std::vector<Screen>& screens, const glm::mat4& sceneProjection, float magnify = 1.0f, const std::vector<int>* detailOf = nullptr);

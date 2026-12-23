@@ -163,6 +163,7 @@ namespace Config {
     constexpr int DETAIL_MAX_SIZE = 4096;
     constexpr float DETAIL_MIN_GAIN = 1.1f;
     constexpr float DETAIL_PADDING = 4.0f;
+    constexpr float DETAIL_MARGIN = 16.0f;
 
     constexpr int MAX_RENDER_WIDTH = 16384;
     constexpr int MAX_RENDER_HEIGHT = 16384;

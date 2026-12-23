@@ -486,10 +486,23 @@ std::vector<int> FractalManager::renderDetails(const std::vector<Screen>& screen
         high = glm::clamp(high, 0.0f, 1.0f);
         if (high.x <= low.x || high.y <= low.y) continue;
 
+        const float wanted = density;
         glm::vec2 region = (high - low) * glm::vec2(width, height);
         density = std::min(density, slot / std::max(region.x, region.y));
         if (density <= canvasDensity * Config::DETAIL_MIN_GAIN) continue;
-        const glm::vec2 pad = glm::vec2(Config::DETAIL_PADDING / density);
+        if (used == details.size()) details.emplace_back();
+        Detail& detail = details[used];
+        const glm::vec2 edge = glm::vec2(Config::DETAIL_PADDING / density) / glm::vec2(width, height);
+        const glm::vec2 first = glm::max(low - edge, glm::vec2(0.0f));
+        const glm::vec2 last = glm::min(high + edge, glm::vec2(1.0f));
+        if (detail.fresh && detail.size == slot && detail.density == wanted
+            && first.x >= detail.rect.x && first.y >= detail.rect.y
+            && last.x <= detail.rect.x + detail.rect.z + 1e-6f && last.y <= detail.rect.y + detail.rect.w + 1e-6f) {
+            detailOf[i] = static_cast<int>(used++);
+            continue;
+        }
+        const glm::vec2 margin = Config::DETAIL_MARGIN * glm::vec2(width, height) / glm::max(glm::abs(glm::vec2(screen.getWidth(), screen.getHeight())), glm::vec2(1.0f));
+        const glm::vec2 pad = glm::vec2(Config::DETAIL_PADDING / density) + margin;
         glm::vec2 origin = glm::max(low * glm::vec2(width, height) - pad, glm::vec2(0.0f));
         const glm::vec2 end = glm::min(high * glm::vec2(width, height) + pad, glm::vec2(width, height));
         region = end - origin;
@@ -497,8 +510,6 @@ std::vector<int> FractalManager::renderDetails(const std::vector<Screen>& screen
         const int pixelsX = std::max(1, static_cast<int>(std::ceil(region.x * density)));
         const int pixelsY = std::max(1, static_cast<int>(std::ceil(region.y * density)));
 
-        if (used == details.size()) details.emplace_back();
-        Detail& detail = details[used];
         if (detail.size != slot) {
             glDeleteTextures(1, &detail.texture);
             detail.texture = createTexture(slot, slot);
@@ -506,6 +517,8 @@ std::vector<int> FractalManager::renderDetails(const std::vector<Screen>& screen
         }
         detail.rect = { origin.x / width, origin.y / height, region.x / width, region.y / height };
         detail.extent = { static_cast<float>(pixelsX) / slot, static_cast<float>(pixelsY) / slot };
+        detail.density = wanted;
+        detail.fresh = true;
 
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, detail.texture, 0);
@@ -596,6 +609,7 @@ void FractalManager::drawScreens(const std::vector<Screen>& screens, const glm::
 
 GLuint FractalManager::processFrame(const std::vector<Screen>& screens, int frameCounter, double time) {
     updateSnapshots(screens, time);
+    for (Detail& detail : details) detail.fresh = false;
 
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, currentTexture, 0);
