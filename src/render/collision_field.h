@@ -13,13 +13,14 @@ public:
     CollisionField(const CollisionField&) = delete;
     CollisionField& operator=(const CollisionField&) = delete;
 
+    void focus(float x, float y);
     void update(GLuint canvas, int newWindowWidth, int newWindowHeight, float deltaTime);
     void renderOutline(float originU, float originV, float spanU, float spanV);
 
     float sample(float x, float y) const;
     float depth(float x, float y) const;
     bool solid(float x, float y) const;
-    GLuint texture() const { return textures[0]; }
+    GLuint texture() const { return field.textures[0]; }
 
     static float sampleGrid(const unsigned char* data, int width, int height, float u, float v, bool wrap = false);
 
@@ -39,14 +40,34 @@ private:
         GLsync sync = nullptr;
         int width = 0;
         int height = 0;
+        float left = 0.0f;
+        float top = 0.0f;
         unsigned long long order = 0;
     };
 
+    struct Layer {
+        GLuint textures[2] = { 0, 0 };
+        int width = 0;
+        int height = 0;
+        float left = 0.0f;
+        float top = 0.0f;
+        Readback readbacks[Config::COLLISION_READBACK_SLOTS];
+        unsigned long long issued = 0;
+        unsigned long long received = 0;
+        std::vector<unsigned char> data;
+        int dataWidth = 0;
+        int dataHeight = 0;
+        float dataLeft = 0.0f;
+        float dataTop = 0.0f;
+    };
+
     void resize(int width, int height);
-    void blur(GLuint* pair, float radius, int lod);
+    void blur(GLuint* pair, int width, int height, float radius, int lod);
+    void solidify(const Layer& layer, GLuint canvas, float left, float top, float spanX, float spanY);
     void steady(float rate);
-    void collect();
-    void request();
+    void collect(Layer& layer);
+    void request(Layer& layer);
+    bool sampleLocal(float x, float y, float& value) const;
 
     GLuint solidityProgram;
     GLuint blurProgram;
@@ -55,6 +76,7 @@ private:
     GLint floorLocation;
     GLint fractionLocation;
     GLint measureLocation;
+    GLint regionLocation;
     GLint axisLocation;
     GLint radiusLocation;
     GLint lodLocation;
@@ -62,25 +84,20 @@ private:
     GLint thresholdLocation;
     GLint viewLocation;
     GLint tiledLocation;
+    GLint localRectLocation;
 
     GLuint fbo;
     GLuint vao;
-    GLuint textures[2];
+    Layer field;
+    Layer local;
+    bool focused;
+    float focusX;
+    float focusY;
     GLuint levels[2];
     GLuint history[2];
     bool historyValid;
-    int fieldWidth;
-    int fieldHeight;
     int windowWidth;
     int windowHeight;
-
-    Readback readbacks[Config::COLLISION_READBACK_SLOTS];
-    unsigned long long issued;
-    unsigned long long received;
-
-    std::vector<unsigned char> data;
-    int dataWidth;
-    int dataHeight;
 };
 
 inline float CollisionField::sampleGrid(const unsigned char* data, int width, int height, float u, float v, bool wrap) {

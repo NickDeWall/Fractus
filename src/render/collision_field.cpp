@@ -23,19 +23,21 @@ namespace {
         uniform float surroundLod;
         uniform float peakPower;
         uniform bool measure;
+        uniform vec4 region;
         out float solidity;
         float cover(vec2 at) {
-            float level = texture(canvas, at).a;
+            float level = texture(canvas, fract(at)).a;
             if (measure) return pow(level, peakPower);
             float peak = pow(textureLod(surround, at, surroundLod).r, 1.0 / peakPower);
             return step(max(floorLevel, fraction * peak), level);
         }
         void main() {
-            vec2 reach = fwidth(uv) * 0.25;
-            float total = cover(uv + vec2(-reach.x, -reach.y));
-            total += cover(uv + vec2(reach.x, -reach.y));
-            total += cover(uv + vec2(-reach.x, reach.y));
-            total += cover(uv + vec2(reach.x, reach.y));
+            vec2 center = region.xy + uv * region.zw;
+            vec2 reach = fwidth(center) * 0.25;
+            float total = cover(center + vec2(-reach.x, -reach.y));
+            total += cover(center + vec2(reach.x, -reach.y));
+            total += cover(center + vec2(-reach.x, reach.y));
+            total += cover(center + vec2(reach.x, reach.y));
             solidity = total * 0.25;
         }
     )";
@@ -81,6 +83,8 @@ namespace {
         #version 330 core
         in vec2 uv;
         uniform sampler2D field;
+        uniform sampler2D local;
+        uniform vec4 localRect;
         uniform vec3 tint;
         uniform float edgeAlpha;
         uniform float threshold;
@@ -89,7 +93,10 @@ namespace {
         out vec4 fragColor;
         void main() {
             vec2 at = view.xy + uv * view.zw;
-            float value = tiled || all(greaterThanEqual(at, vec2(0.0))) && all(lessThanEqual(at, vec2(1.0))) ? texture(field, at).r : 0.0;
+            bool inside = tiled || all(greaterThanEqual(at, vec2(0.0))) && all(lessThanEqual(at, vec2(1.0)));
+            float value = inside ? texture(field, at).r : 0.0;
+            vec2 near = fract(at - localRect.xy) / max(localRect.zw, vec2(1e-6));
+            if (inside && localRect.z > 0.0 && all(lessThan(near, vec2(1.0)))) value = texture(local, near).r;
             float pixels = (value - threshold) / max(fwidth(value), 1e-5);
             fragColor = vec4(tint, clamp(1.5 - abs(pixels), 0.0, 1.0) * edgeAlpha);
         }
@@ -111,8 +118,7 @@ namespace {
 }
 
 CollisionField::CollisionField(bool wrap)
-    : wrap(wrap), textures{ 0, 0 }, levels{ 0, 0 }, history{ 0, 0 }, historyValid(false), fieldWidth(0), fieldHeight(0), windowWidth(0), windowHeight(0),
-      issued(0), received(0), dataWidth(0), dataHeight(0) {
+    : wrap(wrap), focused(false), focusX(0.0f), focusY(0.0f), levels{ 0, 0 }, history{ 0, 0 }, historyValid(false), windowWidth(0), windowHeight(0) {
     solidityProgram = ShaderManager::createShaderProgram(VERTEX_SHADER, SOLIDITY_FRAGMENT_SHADER);
     blurProgram = ShaderManager::createShaderProgram(VERTEX_SHADER, BLUR_FRAGMENT_SHADER);
     blendProgram = ShaderManager::createShaderProgram(VERTEX_SHADER, BLEND_FRAGMENT_SHADER);
@@ -127,6 +133,7 @@ CollisionField::CollisionField(bool wrap)
     floorLocation = glGetUniformLocation(solidityProgram, "floorLevel");
     fractionLocation = glGetUniformLocation(solidityProgram, "fraction");
     measureLocation = glGetUniformLocation(solidityProgram, "measure");
+    regionLocation = glGetUniformLocation(solidityProgram, "region");
 
     glUseProgram(blurProgram);
     glUniform1f(glGetUniformLocation(blurProgram, "flip"), 1.0f);
@@ -145,26 +152,30 @@ CollisionField::CollisionField(bool wrap)
     glUseProgram(outlineProgram);
     glUniform1f(glGetUniformLocation(outlineProgram, "flip"), -1.0f);
     glUniform1i(glGetUniformLocation(outlineProgram, "field"), 0);
+    glUniform1i(glGetUniformLocation(outlineProgram, "local"), 1);
     glUniform3f(glGetUniformLocation(outlineProgram, "tint"), tint.r / 255.0f, tint.g / 255.0f, tint.b / 255.0f);
     glUniform1f(glGetUniformLocation(outlineProgram, "edgeAlpha"), Config::COLLISION_OVERLAY_EDGE_ALPHA / 255.0f);
     thresholdLocation = glGetUniformLocation(outlineProgram, "threshold");
     viewLocation = glGetUniformLocation(outlineProgram, "view");
     tiledLocation = glGetUniformLocation(outlineProgram, "tiled");
+    localRectLocation = glGetUniformLocation(outlineProgram, "localRect");
     glUseProgram(0);
 
     glGenFramebuffers(1, &fbo);
     glGenVertexArrays(1, &vao);
-    for (Readback& slot : readbacks) {
-        glGenBuffers(1, &slot.buffer);
+    for (Layer* layer : { &field, &local }) {
+        for (Readback& slot : layer->readbacks) glGenBuffers(1, &slot.buffer);
     }
 }
 
 CollisionField::~CollisionField() {
-    for (Readback& slot : readbacks) {
-        if (slot.sync) glDeleteSync(slot.sync);
-        glDeleteBuffers(1, &slot.buffer);
+    for (Layer* layer : { &field, &local }) {
+        for (Readback& slot : layer->readbacks) {
+            if (slot.sync) glDeleteSync(slot.sync);
+            glDeleteBuffers(1, &slot.buffer);
+        }
+        glDeleteTextures(2, layer->textures);
     }
-    glDeleteTextures(2, textures);
     glDeleteTextures(2, levels);
     glDeleteTextures(2, history);
     glDeleteVertexArrays(1, &vao);
@@ -176,21 +187,21 @@ CollisionField::~CollisionField() {
 }
 
 void CollisionField::resize(int width, int height) {
-    if (width == fieldWidth && height == fieldHeight) return;
+    if (width == field.width && height == field.height) return;
 
-    glDeleteTextures(2, textures);
+    glDeleteTextures(2, field.textures);
     glDeleteTextures(2, levels);
     glDeleteTextures(2, history);
     const GLint edge = wrap ? GL_REPEAT : GL_CLAMP_TO_EDGE;
-    textures[0] = createFieldTexture(width, height, GL_R8, false, edge);
-    textures[1] = createFieldTexture(width, height, GL_R8, false, edge);
+    field.textures[0] = createFieldTexture(width, height, GL_R8, false, edge);
+    field.textures[1] = createFieldTexture(width, height, GL_R8, false, edge);
     levels[0] = createFieldTexture(width, height, GL_R32F, true, edge);
     levels[1] = createFieldTexture(width, height, GL_R32F, true, edge);
     history[0] = createFieldTexture(width, height, GL_R16, false, edge);
     history[1] = createFieldTexture(width, height, GL_R16, false, edge);
     historyValid = false;
-    fieldWidth = width;
-    fieldHeight = height;
+    field.width = width;
+    field.height = height;
 }
 
 void CollisionField::steady(float rate) {
@@ -199,12 +210,12 @@ void CollisionField::steady(float rate) {
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, history[1], 0);
     glUniform1f(rateLocation, rate);
     glActiveTexture(GL_TEXTURE1);
-    glBindTexture(GL_TEXTURE_2D, textures[0]);
+    glBindTexture(GL_TEXTURE_2D, field.textures[0]);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, history[0]);
     glDrawArrays(GL_TRIANGLES, 0, 3);
 
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, textures[0], 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, field.textures[0], 0);
     glUniform1f(rateLocation, 1.0f);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, history[1]);
@@ -219,11 +230,11 @@ void CollisionField::steady(float rate) {
     std::swap(history[0], history[1]);
 }
 
-void CollisionField::blur(GLuint* pair, float radius, int lod) {
+void CollisionField::blur(GLuint* pair, int fullWidth, int fullHeight, float radius, int lod) {
     if (radius < 1.0f) return;
 
-    const int width = std::max(1, fieldWidth >> lod);
-    const int height = std::max(1, fieldHeight >> lod);
+    const int width = std::max(1, fullWidth >> lod);
+    const int height = std::max(1, fullHeight >> lod);
 
     glViewport(0, 0, width, height);
     glUseProgram(blurProgram);
@@ -240,12 +251,12 @@ void CollisionField::blur(GLuint* pair, float radius, int lod) {
     glBindTexture(GL_TEXTURE_2D, pair[1]);
     glDrawArrays(GL_TRIANGLES, 0, 3);
 
-    glViewport(0, 0, fieldWidth, fieldHeight);
+    glViewport(0, 0, fullWidth, fullHeight);
 }
 
-void CollisionField::collect() {
+void CollisionField::collect(Layer& layer) {
     Readback* newest = nullptr;
-    for (Readback& slot : readbacks) {
+    for (Readback& slot : layer.readbacks) {
         if (!slot.sync) continue;
 
         const GLenum state = glClientWaitSync(slot.sync, 0, 0);
@@ -256,72 +267,60 @@ void CollisionField::collect() {
         if (state == GL_WAIT_FAILED) continue;
         if (!newest || slot.order > newest->order) newest = &slot;
     }
-    if (!newest || newest->order < received) return;
+    if (!newest || newest->order < layer.received) return;
 
     const size_t size = static_cast<size_t>(newest->width) * newest->height;
     glBindBuffer(GL_PIXEL_PACK_BUFFER, newest->buffer);
     if (const void* mapped = glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, size, GL_MAP_READ_BIT)) {
         const unsigned char* bytes = static_cast<const unsigned char*>(mapped);
-        data.assign(bytes, bytes + size);
-        dataWidth = newest->width;
-        dataHeight = newest->height;
-        received = newest->order;
+        layer.data.assign(bytes, bytes + size);
+        layer.dataWidth = newest->width;
+        layer.dataHeight = newest->height;
+        layer.dataLeft = newest->left;
+        layer.dataTop = newest->top;
+        layer.received = newest->order;
         glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
     }
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
 }
 
-void CollisionField::request() {
-    for (Readback& slot : readbacks) {
+void CollisionField::request(Layer& layer) {
+    for (Readback& slot : layer.readbacks) {
         if (slot.sync) continue;
 
         glBindBuffer(GL_PIXEL_PACK_BUFFER, slot.buffer);
-        if (slot.width != fieldWidth || slot.height != fieldHeight) {
-            glBufferData(GL_PIXEL_PACK_BUFFER, static_cast<GLsizeiptr>(fieldWidth) * fieldHeight, nullptr, GL_STREAM_READ);
-            slot.width = fieldWidth;
-            slot.height = fieldHeight;
+        if (slot.width != layer.width || slot.height != layer.height) {
+            glBufferData(GL_PIXEL_PACK_BUFFER, static_cast<GLsizeiptr>(layer.width) * layer.height, nullptr, GL_STREAM_READ);
+            slot.width = layer.width;
+            slot.height = layer.height;
         }
         glPixelStorei(GL_PACK_ALIGNMENT, 1);
-        glReadPixels(0, 0, fieldWidth, fieldHeight, GL_RED, GL_UNSIGNED_BYTE, nullptr);
+        glReadPixels(0, 0, layer.width, layer.height, GL_RED, GL_UNSIGNED_BYTE, nullptr);
         glPixelStorei(GL_PACK_ALIGNMENT, 4);
         glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
 
         slot.sync = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
-        slot.order = ++issued;
+        slot.left = layer.left;
+        slot.top = layer.top;
+        slot.order = ++layer.issued;
         return;
     }
 }
 
-void CollisionField::update(GLuint canvas, int newWindowWidth, int newWindowHeight, float deltaTime) {
-    windowWidth = newWindowWidth;
-    windowHeight = newWindowHeight;
-    resize(std::max(1, windowWidth / Config::COLLISION_DOWNSCALE), std::max(1, windowHeight / Config::COLLISION_DOWNSCALE));
-    collect();
+void CollisionField::focus(float x, float y) {
+    focused = true;
+    focusX = x;
+    focusY = y;
+}
 
-    glDisable(GL_BLEND);
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-    glViewport(0, 0, fieldWidth, fieldHeight);
-    glBindVertexArray(vao);
-    glActiveTexture(GL_TEXTURE0);
-
-    const float scale = static_cast<float>(fieldWidth) / std::max(windowWidth, 1);
-    const int lod = Config::COLLISION_SURROUND_LOD;
-
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, levels[0], 0);
-    glUseProgram(solidityProgram);
-    glUniform1i(measureLocation, 1);
-    glBindTexture(GL_TEXTURE_2D, canvas);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
-
-    glBindTexture(GL_TEXTURE_2D, levels[0]);
-    glGenerateMipmap(GL_TEXTURE_2D);
-    blur(levels, neighborhood * scale / (1 << lod), lod);
-
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, textures[0], 0);
+void CollisionField::solidify(const Layer& layer, GLuint canvas, float left, float top, float spanX, float spanY) {
+    glViewport(0, 0, layer.width, layer.height);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, layer.textures[0], 0);
     glUseProgram(solidityProgram);
     glUniform1i(measureLocation, 0);
     glUniform1f(floorLocation, floorLevel);
     glUniform1f(fractionLocation, fraction);
+    glUniform4f(regionLocation, left / windowWidth, top / windowHeight, spanX / windowWidth, spanY / windowHeight);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, levels[0]);
     glActiveTexture(GL_TEXTURE0);
@@ -331,8 +330,53 @@ void CollisionField::update(GLuint canvas, int newWindowWidth, int newWindowHeig
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE0);
+}
 
-    blur(textures, smoothness * scale, 0);
+void CollisionField::update(GLuint canvas, int newWindowWidth, int newWindowHeight, float deltaTime) {
+    windowWidth = newWindowWidth;
+    windowHeight = newWindowHeight;
+    resize(std::max(1, windowWidth / Config::COLLISION_DOWNSCALE), std::max(1, windowHeight / Config::COLLISION_DOWNSCALE));
+    collect(field);
+    if (focused) collect(local);
+
+    glDisable(GL_BLEND);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glViewport(0, 0, field.width, field.height);
+    glBindVertexArray(vao);
+    glActiveTexture(GL_TEXTURE0);
+
+    const float scale = static_cast<float>(field.width) / std::max(windowWidth, 1);
+    const int lod = Config::COLLISION_SURROUND_LOD;
+
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, levels[0], 0);
+    glUseProgram(solidityProgram);
+    glUniform1i(measureLocation, 1);
+    glUniform4f(regionLocation, 0.0f, 0.0f, 1.0f, 1.0f);
+    glBindTexture(GL_TEXTURE_2D, canvas);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+
+    glBindTexture(GL_TEXTURE_2D, levels[0]);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    blur(levels, field.width, field.height, neighborhood * scale / (1 << lod), lod);
+
+    if (focused) {
+        const float size = static_cast<float>(Config::COLLISION_LOCAL_SIZE);
+        if (local.width == 0) {
+            local.width = Config::COLLISION_LOCAL_SIZE;
+            local.height = local.width;
+            for (GLuint& texture : local.textures) texture = createFieldTexture(local.width, local.height, GL_R8, false, GL_CLAMP_TO_EDGE);
+        }
+        local.left = std::floor(focusX - size * 0.5f);
+        local.top = std::floor(focusY - size * 0.5f);
+        solidify(local, canvas, local.left, local.top, size, size);
+        blur(local.textures, local.width, local.height, smoothness, 0);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, local.textures[0], 0);
+        request(local);
+    }
+
+    solidify(field, canvas, 0.0f, 0.0f, static_cast<float>(windowWidth), static_cast<float>(windowHeight));
+
+    blur(field.textures, field.width, field.height, smoothness * scale, 0);
 
     if (timeSmoothing > 0.0f) {
         steady(historyValid ? 1.0f - std::exp(-deltaTime * 1000.0f / timeSmoothing) : 1.0f);
@@ -341,7 +385,7 @@ void CollisionField::update(GLuint canvas, int newWindowWidth, int newWindowHeig
         historyValid = false;
     }
 
-    request();
+    request(field);
 
     glBindTexture(GL_TEXTURE_2D, 0);
     glBindVertexArray(0);
@@ -351,7 +395,7 @@ void CollisionField::update(GLuint canvas, int newWindowWidth, int newWindowHeig
 }
 
 void CollisionField::renderOutline(float originU, float originV, float spanU, float spanV) {
-    if (!visible || fieldWidth == 0) return;
+    if (!visible || field.width == 0) return;
 
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -359,18 +403,41 @@ void CollisionField::renderOutline(float originU, float originV, float spanU, fl
     glUniform1f(thresholdLocation, threshold);
     glUniform4f(viewLocation, originU, originV, spanU, spanV);
     glUniform1i(tiledLocation, wrap && spanU < 1.0f && spanV < 1.0f);
+    glUniform4f(localRectLocation, local.left / windowWidth, local.top / windowHeight, static_cast<float>(Config::COLLISION_LOCAL_SIZE) / windowWidth, static_cast<float>(Config::COLLISION_LOCAL_SIZE) / windowHeight);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, local.textures[0]);
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, textures[0]);
+    glBindTexture(GL_TEXTURE_2D, field.textures[0]);
     glBindVertexArray(vao);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glBindVertexArray(0);
     glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE0);
     glUseProgram(0);
+}
+
+bool CollisionField::sampleLocal(float x, float y, float& value) const {
+    if (local.data.empty()) return false;
+    if (!wrap && (x < 0.0f || y < 0.0f || x > windowWidth || y > windowHeight)) return false;
+    const float size = static_cast<float>(Config::COLLISION_LOCAL_SIZE);
+    float u = x - local.dataLeft;
+    float v = y - local.dataTop;
+    if (wrap) {
+        u -= std::floor(u / windowWidth) * windowWidth;
+        v -= std::floor(v / windowHeight) * windowHeight;
+    }
+    if (u < 0.5f || v < 0.5f || u > size - 0.5f || v > size - 0.5f) return false;
+    value = sampleGrid(local.data.data(), local.dataWidth, local.dataHeight, u / size, v / size);
+    return true;
 }
 
 float CollisionField::sample(float x, float y) const {
     if (windowWidth <= 0 || windowHeight <= 0) return 0.0f;
-    return sampleGrid(data.data(), dataWidth, dataHeight, x / windowWidth, y / windowHeight, wrap);
+    float value = 0.0f;
+    if (sampleLocal(x, y, value)) return value;
+    return sampleGrid(field.data.data(), field.dataWidth, field.dataHeight, x / windowWidth, y / windowHeight, wrap);
 }
 
 float CollisionField::depth(float x, float y) const {

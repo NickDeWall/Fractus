@@ -89,6 +89,7 @@ namespace Config {
     constexpr float COLLISION_TIME_SMOOTHING = 1.0f;
     constexpr float COLLISION_MAX_TIME_SMOOTHING = 300.0f;
     constexpr int COLLISION_READBACK_SLOTS = 3;
+    constexpr int COLLISION_LOCAL_SIZE = 768;
     constexpr SDL_Color COLLISION_OVERLAY_COLOR = { 255, 70, 90, 0 };
     constexpr Uint8 COLLISION_OVERLAY_EDGE_ALPHA = 130;
     constexpr float SCREEN_MOTION_SMOOTHING = 0.015f;
