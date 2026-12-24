@@ -170,7 +170,8 @@ void UiManager::drawScreenMenu(ScreenManager& screenManager, const std::vector<S
         const ImGuiColorEditFlags colorFlags = ImGuiColorEditFlags_InputHSV | ImGuiColorEditFlags_AlphaBar |
             ImGuiColorEditFlags_AlphaPreviewHalf | ImGuiColorEditFlags_Float;
 
-        ImGui::SetNextItemWidth(-FLT_MIN);
+        const ImGuiStyle& style = ImGui::GetStyle();
+        ImGui::SetNextItemWidth(ImGui::GetWindowWidth() - style.WindowPadding.x * 2.0f - style.ScrollbarSize);
         if (ImGui::ColorPicker4("##color", hsva, colorFlags)) {
             for (Screen* screen : selected) {
                 screen->setHue(hsva[0]);
