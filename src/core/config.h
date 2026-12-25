@@ -74,7 +74,7 @@ namespace Config {
     constexpr float MAGNIFY_SMOOTH_STRENGTH = 0.5f;
     constexpr float MAGNIFY_SMOOTH_MAX = 1.5f;
     constexpr float AUTOMATION_MIN_DURATION = 0.05f;
-    constexpr float AUTOMATION_MAX_DURATION = 60.0f;
+    constexpr float AUTOMATION_MAX_DURATION = 360.0f;
     constexpr SDL_Color AUTOMATION_COLOR = { 40, 110, 80, 160 };
     constexpr float SOFT_LIMIT_MARGIN = 10.0f;
     constexpr const char* PRECISE_FORMAT = "%.6f";
