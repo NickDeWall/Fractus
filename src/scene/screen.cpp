@@ -110,12 +110,12 @@ float Screen::getY() const {
     return yCoord;
 }
 
-int Screen::getWidth() const {
-    return static_cast<int>(std::lround(origWidth));
+float Screen::getWidth() const {
+    return origWidth;
 }
 
-int Screen::getHeight() const {
-    return static_cast<int>(std::lround(origHeight));
+float Screen::getHeight() const {
+    return origHeight;
 }
 
 float Screen::getRotation() const {
@@ -266,17 +266,23 @@ void Screen::update(float dt, float targetVelocity) {
     origHeight = static_cast<float>(MathUtils::easeOutPowerInterpolate(fromHeight, targetHeight, scaleProgress, Config::SCALE_EASE_STRENGTH));
 }
 
-void Screen::trackMotion(float dt) {
+Automation& Screen::automation(int entry, int param) {
+    return entry < 0 ? automations[param] : stack[entry].automations[param];
+}
+
+void Screen::trackMotion(float dt, bool jumped) {
     if (dt <= 0.0f) return;
 
     const float blend = 1.0f - std::exp(-dt / Config::SCREEN_MOTION_SMOOTHING);
     const float spin = std::remainder(rotation - lastRotation, 360.0f) * static_cast<float>(Config::PI) / 180.0f;
 
-    rateX += ((xCoord - lastX) / dt - rateX) * blend;
-    rateY += ((yCoord - lastY) / dt - rateY) * blend;
-    rateWidth += ((origWidth - lastWidth) / dt - rateWidth) * blend;
-    rateHeight += ((origHeight - lastHeight) / dt - rateHeight) * blend;
-    rateSpin += (spin / dt - rateSpin) * blend;
+    if (!jumped) {
+        rateX += ((xCoord - lastX) / dt - rateX) * blend;
+        rateY += ((yCoord - lastY) / dt - rateY) * blend;
+        rateWidth += ((origWidth - lastWidth) / dt - rateWidth) * blend;
+        rateHeight += ((origHeight - lastHeight) / dt - rateHeight) * blend;
+        rateSpin += (spin / dt - rateSpin) * blend;
+    }
 
     lastX = xCoord;
     lastY = yCoord;

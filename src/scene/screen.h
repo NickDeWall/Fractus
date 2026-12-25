@@ -4,6 +4,20 @@
 #include "render/display_modes.h"
 #include <vector>
 
+enum class ScreenParam {
+    X,
+    Y,
+    Size,
+    Width,
+    Height,
+    Rotation,
+    Hue,
+    Saturation,
+    Value,
+    Alpha,
+    Count
+};
+
 class Screen {
 public:
     Screen(int id, float x, float y, int width, int height, float rotation, SDL_Color color);
@@ -31,8 +45,8 @@ public:
     int getId() const;
     float getX() const;
     float getY() const;
-    int getWidth() const;
-    int getHeight() const;
+    float getWidth() const;
+    float getHeight() const;
     float getRotation() const;
     float getAngularVelocity() const;
     SDL_FPoint velocityAt(float pointX, float pointY) const;
@@ -59,7 +73,8 @@ public:
     void orbit(float centerX, float centerY, float degrees);
     void scaleAbout(float centerX, float centerY, float factor);
     void update(float dt, float targetVelocity);
-    void trackMotion(float dt);
+    void trackMotion(float dt, bool jumped);
+    Automation& automation(int entry, int param);
 
 private:
     int id;
@@ -85,6 +100,7 @@ private:
     float updateRate;
     float delay;
     std::vector<ModeEntry> stack;
+    Automation automations[static_cast<int>(ScreenParam::Count)];
 
     float lastX;
     float lastY;

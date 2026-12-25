@@ -31,6 +31,8 @@ public:
  
     SDL_FPoint clampSize(float screenWidth, float screenHeight) const;
     SDL_FPoint clampSizeFree(float screenWidth, float screenHeight) const;
+    float getParam(const Screen& screen, int entry, int param) const;
+    void setParam(Screen& screen, int entry, int param, double value) const;
     void beginStretch(SDL_FPoint mousePos);
     void updateStretch(SDL_FPoint mousePos);
     void endStretch();
@@ -75,6 +77,7 @@ private:
     void refreshPrimary();
     Screen* selectSmallestFromCandidates(const std::vector<Screen*>& candidates) const;
  
+    bool advanceAutomations(Screen& screen, float dt) const;
     static bool pointInScreen(float px, float py, const Screen& screen);
     static SDL_FPoint rotatePoint(float cx, float cy, float x, float y, float angle);
     static bool pointInRotatedRect(float px, float py, SDL_FPoint rectCenter,

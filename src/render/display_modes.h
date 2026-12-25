@@ -1,6 +1,7 @@
 #pragma once
 #include <string>
 #include <vector>
+#include "scene/automation.h"
 
 enum class ModeKind {
     Shape,
@@ -46,6 +47,7 @@ struct ModeEntry {
     int mode = 0;
     bool muted = false;
     float params[DisplayModes::MAX_PARAMS] = {};
+    Automation automations[DisplayModes::MAX_PARAMS];
 };
 
 struct BrowserGroup {

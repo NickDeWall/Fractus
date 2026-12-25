@@ -51,6 +51,43 @@ namespace {
         draw->AddCircleFilled(tip, 4.0f, handle);
         return changed;
     }
+
+    const ModeParam SCREEN_PARAMS[] = {
+        { "X %.1f%%", ParamKind::Float, 0.0f, 100.0f, 0.0f, false },
+        { "Y %.1f%%", ParamKind::Float, 0.0f, 100.0f, 0.0f, false },
+        { "Size %.1f%%", ParamKind::Float, 1.0f, Config::MAX_SCREEN_RATIO * 100.0f, 0.0f, false },
+        { "Width %.1f%%", ParamKind::Float, 1.0f, Config::MAX_SCREEN_RATIO * 100.0f, 0.0f, false },
+        { "Height %.1f%%", ParamKind::Float, 1.0f, Config::MAX_SCREEN_RATIO * 100.0f, 0.0f, false },
+        { "%.3f\xC2\xB0", ParamKind::Float, 0.0f, 0.0f, 0.0f, false },
+        { "Hue %.3f", ParamKind::Float, 0.0f, 1.0f, 0.0f, false },
+        { "Saturation %.3f", ParamKind::Float, 0.0f, 1.0f, 0.0f, false },
+        { "Value %.3f", ParamKind::Float, 0.0f, 1.0f, 0.0f, false },
+        { "Alpha %.3f", ParamKind::Float, 0.0f, 1.0f, 0.0f, false }
+    };
+
+    bool paramSlider(const char* id, const ModeParam& slot, bool clamped, float& value) {
+        if (slot.kind == ParamKind::Integer) {
+            int whole = static_cast<int>(value);
+            const bool changed = ImGui::SliderInt(id, &whole, static_cast<int>(slot.minimum), static_cast<int>(slot.maximum),
+                slot.label, ImGuiSliderFlags_AlwaysClamp);
+            value = static_cast<float>(whole);
+            return changed;
+        }
+
+        const bool editing = ImGui::GetIO().KeyCtrl || ImGui::TempInputIsActive(ImGui::GetID(id));
+        const char* format = editing ? Config::PRECISE_FORMAT : slot.label;
+        const ImGuiSliderFlags flags = ImGuiSliderFlags_NoRoundToFormat |
+            (slot.logarithmic ? ImGuiSliderFlags_Logarithmic : 0) |
+            (clamped ? ImGuiSliderFlags_AlwaysClamp : 0);
+
+        float next = value;
+        const bool changed = slot.minimum == slot.maximum
+            ? ImGui::DragFloat(id, &next, 0.25f, 0.0f, 0.0f, format, ImGuiSliderFlags_NoRoundToFormat)
+            : ImGui::SliderFloat(id, &next, slot.minimum, slot.maximum, format, flags);
+        if (!changed || !std::isfinite(next)) return false;
+        value = next;
+        return true;
+    }
 }
 
 UiManager::UiManager(SDL_Window* window, SDL_GLContext context) {
@@ -110,6 +147,8 @@ void UiManager::render(ScreenManager& screenManager, CollisionField& collision, 
             IM_COL32(ballColor.r, ballColor.g, ballColor.b, ballColor.a));
     }
 
+    if (!screenMenuOpen) ImGui::ClosePopupsOverWindow(nullptr, false);
+
     if (screenMenuOpen) {
         drawScreenMenu(screenManager, selected, collision, camera, canvasSize);
     }
@@ -144,6 +183,8 @@ void UiManager::drawScreenMenu(ScreenManager& screenManager, const std::vector<S
 
     if (ImGui::Begin("Screen", &screenMenuOpen, flags)) {
         Screen* primary = selected.front();
+        automateClick = ImGui::GetIO().KeyAlt && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+        ImGui::PushItemFlag(ImGuiItemFlags_Disabled, automateClick);
 
         if (selected.size() == 1) {
             ImGui::Text("Screen #%d", primary->getId());
@@ -153,11 +194,12 @@ void UiManager::drawScreenMenu(ScreenManager& screenManager, const std::vector<S
         ImGui::Separator();
 
         drawModeBrowser(selected);
-        drawModeStack(selected);
+        drawModeStack(screenManager, selected);
 
         ImGui::Spacing();
         ImGui::SeparatorText("Screen");
 
+        drawPositionSliders(screenManager, selected);
         drawSizeSlider(screenManager, selected);
         ImGui::Spacing();
         drawRotationControl(screenManager, selected);
@@ -166,20 +208,7 @@ void UiManager::drawScreenMenu(ScreenManager& screenManager, const std::vector<S
         drawDelaySlider(selected);
         ImGui::Spacing();
 
-        float hsva[4] = { primary->getHue(), primary->getSaturation(), primary->getValue(), primary->getAlpha() };
-        const ImGuiColorEditFlags colorFlags = ImGuiColorEditFlags_InputHSV | ImGuiColorEditFlags_AlphaBar |
-            ImGuiColorEditFlags_AlphaPreviewHalf | ImGuiColorEditFlags_Float;
-
-        const ImGuiStyle& style = ImGui::GetStyle();
-        ImGui::SetNextItemWidth(ImGui::GetWindowWidth() - style.WindowPadding.x * 2.0f - style.ScrollbarSize);
-        if (ImGui::ColorPicker4("##color", hsva, colorFlags)) {
-            for (Screen* screen : selected) {
-                screen->setHue(hsva[0]);
-                screen->setSaturation(hsva[1]);
-                screen->setValue(hsva[2]);
-                screen->setAlpha(hsva[3]);
-            }
-        }
+        drawColorPicker(screenManager, selected);
 
         ImGui::Spacing();
         ImGui::SeparatorText("Global");
@@ -203,8 +232,174 @@ void UiManager::drawScreenMenu(ScreenManager& screenManager, const std::vector<S
         ImGui::SetNextItemWidth(-FLT_MIN);
         ImGui::SliderFloat("##hitboxTime", &collision.timeSmoothing, 0.0f, Config::COLLISION_MAX_TIME_SMOOTHING,
             "Time smoothing %.0f ms", hitboxFlags);
+        ImGui::PopItemFlag();
     }
     ImGui::End();
+}
+
+bool UiManager::beginAutomatable(const std::vector<Screen*>& selected, int entry, int param) {
+    const bool playing = selected.front()->automation(entry, param).playing;
+    ImGui::PushID(entry);
+    ImGui::PushID(param);
+    if (playing) {
+        const SDL_Color tint = Config::AUTOMATION_COLOR;
+        ImGui::PushItemFlag(ImGuiItemFlags_Disabled, true);
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(tint.r, tint.g, tint.b, tint.a));
+    }
+    return playing;
+}
+
+void UiManager::endAutomatable(ScreenManager& screenManager, const std::vector<Screen*>& selected, int entry, int param, bool playing) {
+    if (playing) {
+        ImGui::PopStyleColor();
+        ImGui::PopItemFlag();
+    }
+
+    if (openAutomation()) {
+        resetAutomation(screenManager, *selected.front(), entry, param);
+        ImGui::OpenPopup("##automation");
+    }
+    if (ImGui::BeginPopup("##automation")) {
+        drawAutomation(screenManager, selected, entry, param);
+        ImGui::EndPopup();
+    }
+    ImGui::PopID();
+    ImGui::PopID();
+}
+
+bool UiManager::openAutomation() const {
+    return automateClick && ImGui::IsWindowHovered() &&
+        ImGui::IsMouseHoveringRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+}
+
+void UiManager::resetAutomation(ScreenManager& screenManager, Screen& screen, int entry, int param) {
+    Automation& automation = screen.automation(entry, param);
+    if (automation.edited) return;
+
+    const bool rotation = entry < 0 && param == static_cast<int>(ScreenParam::Rotation);
+    automation.start = screenManager.getParam(screen, entry, param);
+    automation.end = automation.start + (rotation ? 360.0f : 0.0f);
+}
+
+void UiManager::drawAutomation(ScreenManager& screenManager, const std::vector<Screen*>& selected, int entry, int param) {
+    Screen* primary = selected.front();
+    Automation& automation = primary->automation(entry, param);
+    const ScreenParam kind = entry < 0 ? static_cast<ScreenParam>(param) : ScreenParam::Count;
+    const ModeParam& slot = entry < 0 ? SCREEN_PARAMS[param] : DisplayModes::get(primary->getStack()[entry].mode).params[param];
+    const bool position = kind == ScreenParam::X || kind == ScreenParam::Y;
+    const bool clamped = !position && (entry < 0 || !DisplayModes::softLimits(primary->getStack()[entry].mode));
+    const ModeParam duration = { "%.2f s", ParamKind::Float, Config::AUTOMATION_MIN_DURATION, Config::AUTOMATION_MAX_DURATION, 0.0f, true };
+    const float labelWidth = 70.0f;
+    const float fieldWidth = 190.0f;
+
+    const auto label = [&](const char* text) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(text);
+        ImGui::SameLine(labelWidth);
+        ImGui::SetNextItemWidth(fieldWidth);
+    };
+
+    label("Start");
+    bool changed = paramSlider("##start", slot, clamped, automation.start);
+    label("End");
+    changed |= paramSlider("##end", slot, clamped, automation.end);
+    label("Duration");
+    if (paramSlider("##duration", duration, false, automation.duration)) {
+        automation.duration = std::max(automation.duration, Config::AUTOMATION_MIN_DURATION);
+        changed = true;
+    }
+
+    int mode = static_cast<int>(automation.mode);
+    label("Mode");
+    if (ImGui::Combo("##mode", &mode, "Back and forth\0Loop\0Once\0Keep going\0")) {
+        automation.mode = static_cast<AutomationMode>(mode);
+        automation.progress = 0.0;
+        changed = true;
+    }
+
+    if (ImGui::Button(automation.playing ? "Pause" : "Play", ImVec2(labelWidth + fieldWidth - ImGui::GetStyle().WindowPadding.x, 0.0f))) {
+        if (automation.playing) automation.playing = false;
+        else automation.play();
+        changed = true;
+    }
+
+    if (!changed) return;
+    automation.edited = true;
+
+    const float primaryValue = screenManager.getParam(*primary, entry, param);
+    for (Screen* screen : selected) {
+        Automation& own = screen->automation(entry, param);
+        const float value = screenManager.getParam(*screen, entry, param);
+        own = automation;
+        if (position || kind == ScreenParam::Rotation) {
+            own.start += value - primaryValue;
+            own.end += value - primaryValue;
+        } else if (kind == ScreenParam::Size) {
+            own.start *= value / primaryValue;
+            own.end *= value / primaryValue;
+        }
+
+        if (!own.playing) continue;
+        if (kind == ScreenParam::Size) {
+            screen->automation(-1, static_cast<int>(ScreenParam::Width)).playing = false;
+            screen->automation(-1, static_cast<int>(ScreenParam::Height)).playing = false;
+        } else if (kind == ScreenParam::Width || kind == ScreenParam::Height) {
+            screen->automation(-1, static_cast<int>(ScreenParam::Size)).playing = false;
+        }
+    }
+}
+
+void UiManager::drawPositionSliders(ScreenManager& screenManager, const std::vector<Screen*>& selected) {
+    for (ScreenParam axis : { ScreenParam::X, ScreenParam::Y }) {
+        const int param = static_cast<int>(axis);
+        const float before = screenManager.getParam(*selected.front(), -1, param);
+        float value = before;
+
+        const bool playing = beginAutomatable(selected, -1, param);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        const bool changed = paramSlider("##position", SCREEN_PARAMS[param], false, value);
+        endAutomatable(screenManager, selected, -1, param, playing);
+
+        if (!changed) continue;
+        for (Screen* screen : selected) {
+            screenManager.setParam(*screen, -1, param, screenManager.getParam(*screen, -1, param) + value - before);
+        }
+    }
+}
+
+void UiManager::drawColorPicker(ScreenManager& screenManager, const std::vector<Screen*>& selected) {
+    Screen* primary = selected.front();
+    float hsva[4] = { primary->getHue(), primary->getSaturation(), primary->getValue(), primary->getAlpha() };
+    const ImGuiColorEditFlags colorFlags = ImGuiColorEditFlags_InputHSV | ImGuiColorEditFlags_AlphaBar |
+        ImGuiColorEditFlags_AlphaPreviewHalf | ImGuiColorEditFlags_Float;
+
+    const ImGuiStyle& style = ImGui::GetStyle();
+    ImGui::SetNextItemWidth(ImGui::GetWindowWidth() - style.WindowPadding.x * 2.0f - style.ScrollbarSize);
+    if (ImGui::ColorPicker4("##color", hsva, colorFlags)) {
+        for (Screen* screen : selected) {
+            screen->setHue(hsva[0]);
+            screen->setSaturation(hsva[1]);
+            screen->setValue(hsva[2]);
+            screen->setAlpha(hsva[3]);
+        }
+    }
+
+    const int first = static_cast<int>(ScreenParam::Hue);
+    const char* names[] = { "Hue", "Saturation", "Value", "Alpha" };
+    if (openAutomation()) {
+        for (int channel = 0; channel < 4; ++channel) resetAutomation(screenManager, *primary, -1, first + channel);
+        ImGui::OpenPopup("##colorAutomation");
+    }
+    if (!ImGui::BeginPopup("##colorAutomation")) return;
+    if (ImGui::BeginTabBar("##channels")) {
+        for (int channel = 0; channel < 4; ++channel) {
+            if (!ImGui::BeginTabItem(names[channel])) continue;
+            drawAutomation(screenManager, selected, -1, first + channel);
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+    }
+    ImGui::EndPopup();
 }
 
 void UiManager::drawSizeSlider(ScreenManager& screenManager, const std::vector<Screen*>& selected) {
@@ -218,10 +413,13 @@ void UiManager::drawSizeSlider(ScreenManager& screenManager, const std::vector<S
         }
     }
 
+    const int param = static_cast<int>(ScreenParam::Size);
+    const bool playing = beginAutomatable(selected, -1, param);
     ImGui::SetNextItemWidth(-FLT_MIN);
     const bool changed = ImGui::SliderFloat("##size", &percent, 1.0f, Config::MAX_SCREEN_RATIO * 100.0f,
         "Size %.1f%%", ImGuiSliderFlags_AlwaysClamp);
     sizeEditing = ImGui::IsItemActive();
+    endAutomatable(screenManager, selected, -1, param, playing);
 
     if (changed && sizeBasePercent > 0.0f) {
 
@@ -248,8 +446,12 @@ void UiManager::drawProportions(ScreenManager& screenManager, const std::vector<
     const float maximum = Config::MAX_SCREEN_RATIO * 100.0f;
     const ImGuiSliderFlags flags = ImGuiSliderFlags_AlwaysClamp;
 
+    const int widthParam = static_cast<int>(ScreenParam::Width);
+    const bool widthPlaying = beginAutomatable(selected, -1, widthParam);
     ImGui::SetNextItemWidth(-FLT_MIN);
-    if (ImGui::SliderFloat("##screenWidth", &widthPercent, 1.0f, maximum, "Width %.1f%%", flags)) {
+    const bool widthChanged = ImGui::SliderFloat("##screenWidth", &widthPercent, 1.0f, maximum, "Width %.1f%%", flags);
+    endAutomatable(screenManager, selected, -1, widthParam, widthPlaying);
+    if (widthChanged) {
         for (Screen* screen : selected) {
             const SDL_FPoint size = screenManager.clampSizeFree(widthPercent * screenManager.getWidth() / 100.0f,
                 screen->getTargetHeight());
@@ -257,8 +459,12 @@ void UiManager::drawProportions(ScreenManager& screenManager, const std::vector<
         }
     }
 
+    const int heightParam = static_cast<int>(ScreenParam::Height);
+    const bool heightPlaying = beginAutomatable(selected, -1, heightParam);
     ImGui::SetNextItemWidth(-FLT_MIN);
-    if (ImGui::SliderFloat("##screenHeight", &heightPercent, 1.0f, maximum, "Height %.1f%%", flags)) {
+    const bool heightChanged = ImGui::SliderFloat("##screenHeight", &heightPercent, 1.0f, maximum, "Height %.1f%%", flags);
+    endAutomatable(screenManager, selected, -1, heightParam, heightPlaying);
+    if (heightChanged) {
         for (Screen* screen : selected) {
             const SDL_FPoint size = screenManager.clampSizeFree(screen->getTargetWidth(),
                 heightPercent * screenManager.getHeight() / 100.0f);
@@ -293,6 +499,9 @@ void UiManager::drawRotationControl(ScreenManager& screenManager, const std::vec
         rotationCenter = screenManager.selectionCenter();
     }
 
+    const int param = static_cast<int>(ScreenParam::Rotation);
+    const bool playing = beginAutomatable(selected, -1, param);
+    ImGui::BeginGroup();
     bool changed = rotationDial("##rotationDial", angle, 28.0f);
     bool active = ImGui::IsItemActive();
 
@@ -305,6 +514,8 @@ void UiManager::drawRotationControl(ScreenManager& screenManager, const std::vec
         editingAngle ? Config::PRECISE_FORMAT : "%.3f\xC2\xB0", ImGuiSliderFlags_NoRoundToFormat);
     active |= ImGui::IsItemActive();
     ImGui::EndGroup();
+    ImGui::EndGroup();
+    endAutomatable(screenManager, selected, -1, param, playing);
 
     if (selected.size() > 1) {
         bool pivot = screenManager.getGroupPivot();
@@ -406,7 +617,7 @@ void UiManager::drawModeBrowser(const std::vector<Screen*>& selected) {
     if (full) ImGui::TextDisabled("Stack is full.");
 }
 
-void UiManager::drawModeStack(const std::vector<Screen*>& selected) {
+void UiManager::drawModeStack(ScreenManager& screenManager, const std::vector<Screen*>& selected) {
     Screen* primary = selected.front();
     const std::vector<ModeEntry>& stack = primary->getStack();
 
@@ -487,7 +698,7 @@ void UiManager::drawModeStack(const std::vector<Screen*>& selected) {
         if (ImGui::SmallButton("x")) removeAt = index;
 
         if (open && !info.params.empty()) {
-            drawEntryParams(selected, index, entry);
+            drawEntryParams(screenManager, selected, index, entry);
             ImGui::TreePop();
         }
         ImGui::PopID();
@@ -508,7 +719,7 @@ void UiManager::drawModeStack(const std::vector<Screen*>& selected) {
     }
 }
 
-void UiManager::drawEntryParams(const std::vector<Screen*>& selected, int index, const ModeEntry& entry) {
+void UiManager::drawEntryParams(ScreenManager& screenManager, const std::vector<Screen*>& selected, int index, const ModeEntry& entry) {
     const ModeInfo& info = DisplayModes::get(entry.mode);
 
     for (int param = 0; param < static_cast<int>(info.params.size()); ++param) {
@@ -521,22 +732,11 @@ void UiManager::drawEntryParams(const std::vector<Screen*>& selected, int index,
             bool ticked = value > 0.5f;
             changed = ImGui::Checkbox((slot.label + id).c_str(), &ticked);
             value = ticked ? 1.0f : 0.0f;
-        } else if (slot.kind == ParamKind::Integer) {
-            int whole = static_cast<int>(value);
-            ImGui::SetNextItemWidth(-FLT_MIN);
-            changed = ImGui::SliderInt(id.c_str(), &whole, static_cast<int>(slot.minimum), static_cast<int>(slot.maximum),
-                slot.label, ImGuiSliderFlags_AlwaysClamp);
-            value = static_cast<float>(whole);
         } else {
-            const bool soft = DisplayModes::softLimits(entry.mode);
-            const bool editing = ImGui::GetIO().KeyCtrl || ImGui::TempInputIsActive(ImGui::GetID(id.c_str()));
-            const ImGuiSliderFlags flags = ImGuiSliderFlags_NoRoundToFormat |
-                (slot.logarithmic ? ImGuiSliderFlags_Logarithmic : 0) |
-                (soft ? 0 : ImGuiSliderFlags_AlwaysClamp);
-
+            const bool playing = beginAutomatable(selected, index, param);
             ImGui::SetNextItemWidth(-FLT_MIN);
-            changed = ImGui::SliderFloat(id.c_str(), &value, slot.minimum, slot.maximum,
-                editing ? Config::PRECISE_FORMAT : slot.label, flags);
+            changed = paramSlider(id.c_str(), slot, !DisplayModes::softLimits(entry.mode), value);
+            endAutomatable(screenManager, selected, index, param, playing);
         }
 
         if (!changed) continue;

@@ -241,8 +241,8 @@ Screen* ScreenManager::selectSmallestFromCandidates(const std::vector<Screen*>& 
  
     return *std::min_element(candidates.begin(), candidates.end(),
         [this](Screen* a, Screen* b) {
-            int areaA = a->getWidth() * a->getHeight();
-            int areaB = b->getWidth() * b->getHeight();
+            float areaA = a->getWidth() * a->getHeight();
+            float areaB = b->getWidth() * b->getHeight();
  
             if (areaA != areaB) {
                 return areaA < areaB;
@@ -325,6 +325,66 @@ SDL_FPoint ScreenManager::clampSize(float screenWidth, float screenHeight) const
     return { screenWidth * scale, screenHeight * scale };
 }
  
+float ScreenManager::getParam(const Screen& screen, int entry, int param) const {
+    if (entry >= 0) return screen.getStack()[entry].params[param];
+ 
+    switch (static_cast<ScreenParam>(param)) {
+    case ScreenParam::X: return screen.getTargetX() * 100.0f / width;
+    case ScreenParam::Y: return screen.getTargetY() * 100.0f / height;
+    case ScreenParam::Size:
+    case ScreenParam::Width: return screen.getTargetWidth() * 100.0f / width;
+    case ScreenParam::Height: return screen.getTargetHeight() * 100.0f / height;
+    case ScreenParam::Rotation: return screen.getRotation();
+    case ScreenParam::Hue: return screen.getHue();
+    case ScreenParam::Saturation: return screen.getSaturation();
+    case ScreenParam::Value: return screen.getValue();
+    case ScreenParam::Alpha: return screen.getAlpha();
+    default: return 0.0f;
+    }
+}
+ 
+void ScreenManager::setParam(Screen& screen, int entry, int param, double value) const {
+    const float amount = static_cast<float>(value);
+    if (entry >= 0) {
+        screen.setEntryParam(entry, param, amount);
+        return;
+    }
+ 
+    switch (static_cast<ScreenParam>(param)) {
+    case ScreenParam::X: screen.setX(amount * width / 100.0f); break;
+    case ScreenParam::Y: screen.setY(amount * height / 100.0f); break;
+    case ScreenParam::Size: {
+        const float wanted = amount * width / 100.0f;
+        const SDL_FPoint size = clampSize(wanted, screen.getTargetHeight() * wanted / screen.getTargetWidth());
+        screen.setWidth(size.x);
+        screen.setHeight(size.y);
+        break;
+    }
+    case ScreenParam::Width: screen.setWidth(clampSizeFree(amount * width / 100.0f, 0.0f).x); break;
+    case ScreenParam::Height: screen.setHeight(clampSizeFree(0.0f, amount * height / 100.0f).y); break;
+    case ScreenParam::Rotation: screen.setRotation(static_cast<float>(std::fmod(value, 360.0))); break;
+    case ScreenParam::Hue: screen.setHue(amount); break;
+    case ScreenParam::Saturation: screen.setSaturation(amount); break;
+    case ScreenParam::Value: screen.setValue(amount); break;
+    case ScreenParam::Alpha: screen.setAlpha(amount); break;
+    default: break;
+    }
+}
+ 
+bool ScreenManager::advanceAutomations(Screen& screen, float dt) const {
+    bool jumped = false;
+    for (int entry = -1; entry < static_cast<int>(screen.getStack().size()); ++entry) {
+        const int count = entry < 0 ? static_cast<int>(ScreenParam::Count) : DisplayModes::MAX_PARAMS;
+        for (int param = 0; param < count; ++param) {
+            Automation& automation = screen.automation(entry, param);
+            if (!automation.playing) continue;
+            jumped |= automation.advance(dt);
+            setParam(screen, entry, param, automation.value());
+        }
+    }
+    return jumped;
+}
+ 
 void ScreenManager::update(float dt, int rotateInput) {
     const bool pivot = usesGroupPivot();
     const SDL_FPoint center = pivot ? selectionCenter() : SDL_FPoint{ 0.0f, 0.0f };
@@ -338,7 +398,8 @@ void ScreenManager::update(float dt, int rotateInput) {
             const float degrees = screen.getAngularVelocity() * dt;
             if (degrees != 0.0f) screen.orbit(center.x, center.y, degrees);
         }
-        screen.trackMotion(dt);
+        const bool jumped = advanceAutomations(screen, dt);
+        screen.trackMotion(dt, jumped);
     }
 }
  
